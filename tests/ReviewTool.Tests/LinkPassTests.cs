@@ -35,22 +35,8 @@ public class LinkPassTests
         {
             File.WriteAllText(Path.Combine(root, "a.cpp"),
                               "void A::OnPacket()\n{\n    dispatcher_.Dispatch(id, s, p);\n}\n");
-            var g = new TraceGraph();
-            foreach (var (id, name) in new[] { ("on", "A::OnPacket"), ("d", "Packet::Dispatcher::Dispatch"),
-                                              ("h1", "A::HandleX"), ("h2", "B::HandleY"), ("h3", "A::HandleZ") })
-            {
-                g.Nodes[id] = new TraceNode { Id = id, Name = name };
-            }
-            g.Edges.Add(
-                new TraceEdge { From = "on", To = "d", CallSites = [new SourceRef { File = "a.cpp", Line = 3 }] });
-            var regs = new List<LinkPass.Registration>
-            {
-                new("dispatcher_", "a.cpp", "h1"),
-                // 다른 파일 → 안 이음
-                new("dispatcher_", "b.cpp", "h2"),
-                // 다른 받는 쪽 → 안 이음
-                new("otherDispatcher_", "a.cpp", "h3"),
-            };
+            var g = DispatcherGraph();
+            var regs = Registrations();
             var config = new TargetConfig { Root = root };
 
             var linked = LinkPass.LinkDispatchers(config, g, regs, p => File.ReadAllLines(p));
@@ -65,4 +51,27 @@ public class LinkPassTests
             Directory.Delete(root, true);
         }
     }
+
+    // OnPacket(a.cpp:3) → Dispatcher::Dispatch, 핸들러 후보 셋
+    private static TraceGraph DispatcherGraph()
+    {
+        var g = new TraceGraph();
+        foreach (var (id, name) in new[] { ("on", "A::OnPacket"), ("d", "Packet::Dispatcher::Dispatch"),
+                                          ("h1", "A::HandleX"), ("h2", "B::HandleY"), ("h3", "A::HandleZ") })
+        {
+            g.Nodes[id] = new TraceNode { Id = id, Name = name };
+        }
+        g.Edges.Add(
+            new TraceEdge { From = "on", To = "d", CallSites = [new SourceRef { File = "a.cpp", Line = 3 }] });
+        return g;
+    }
+
+    private static List<LinkPass.Registration> Registrations() =>
+    [
+        new("dispatcher_", "a.cpp", "h1"),
+        // 다른 파일 → 안 이음
+        new("dispatcher_", "b.cpp", "h2"),
+        // 다른 받는 쪽 → 안 이음
+        new("otherDispatcher_", "a.cpp", "h3"),
+    ];
 }

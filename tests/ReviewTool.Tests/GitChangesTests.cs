@@ -80,20 +80,12 @@ public class GitChangesTests
         var repo = Directory.CreateTempSubdirectory("rt-git").FullName;
         try
         {
-            // 분석 폴더 = 저장소 하위 폴더
-            var root = Directory.CreateDirectory(Path.Combine(repo, "server")).FullName;
-            File.WriteAllText(Path.Combine(root, "a.cpp"), "void A()\n{\n    One();\n}\n");
-            File.WriteAllText(Path.Combine(repo, "outside.txt"), "x\n");
-            Git(repo, "init", "-q");
-            Git(repo, "add", "-A");
-            Git(repo, "commit", "-q", "-m", "init");
+            var root = CommitSample(repo);
 
             Assert.Contains("커밋이 없습니다", GitChanges.Read(Directory.CreateTempSubdirectory("rt-nogit").FullName).Error
                             ?? "아님");
 
-            File.WriteAllText(Path.Combine(root, "a.cpp"), "void A()\n{\n    One();\n    Two();\n}\n");
-            File.WriteAllText(Path.Combine(root, "new.cpp"), "int n;\n");
-            File.WriteAllText(Path.Combine(repo, "outside.txt"), "y\n");
+            ChangeAfterCommit(repo, root);
             var index = Path.Combine(repo, ".git", "index");
             var before = File.GetLastWriteTimeUtc(index);
 
@@ -108,12 +100,37 @@ public class GitChangesTests
         }
         finally
         {
-            foreach (var f in Directory.GetFiles(repo, "*", SearchOption.AllDirectories))
-            {
-                // .git 안 읽기 전용 파일
-                File.SetAttributes(f, FileAttributes.Normal);
-            }
-            Directory.Delete(repo, recursive: true);
+            DeleteRepo(repo);
         }
+    }
+
+    // 분석 폴더 = 저장소 하위 폴더(server). 저장소 루트에 분석 폴더 밖 파일도 하나 두고 커밋한다.
+    private static string CommitSample(string repo)
+    {
+        var root = Directory.CreateDirectory(Path.Combine(repo, "server")).FullName;
+        File.WriteAllText(Path.Combine(root, "a.cpp"), "void A()\n{\n    One();\n}\n");
+        File.WriteAllText(Path.Combine(repo, "outside.txt"), "x\n");
+        Git(repo, "init", "-q");
+        Git(repo, "add", "-A");
+        Git(repo, "commit", "-q", "-m", "init");
+        return root;
+    }
+
+    // 커밋 뒤 a.cpp 에 줄 추가, 새 파일, 분석 폴더 밖 파일 수정
+    private static void ChangeAfterCommit(string repo, string root)
+    {
+        File.WriteAllText(Path.Combine(root, "a.cpp"), "void A()\n{\n    One();\n    Two();\n}\n");
+        File.WriteAllText(Path.Combine(root, "new.cpp"), "int n;\n");
+        File.WriteAllText(Path.Combine(repo, "outside.txt"), "y\n");
+    }
+
+    private static void DeleteRepo(string repo)
+    {
+        foreach (var f in Directory.GetFiles(repo, "*", SearchOption.AllDirectories))
+        {
+            // .git 안 읽기 전용 파일
+            File.SetAttributes(f, FileAttributes.Normal);
+        }
+        Directory.Delete(repo, recursive: true);
     }
 }

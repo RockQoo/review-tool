@@ -67,6 +67,11 @@ public class CSharpAdapterTests
         // 메서드 이름 위치(열은 0부터)
         Assert.Equal((16, 20), (send.CallSites[0].Line, send.CallSites[0].Column));
 
+        AssertInterfaceAndMain(g, index);
+    }
+
+    private static void AssertInterfaceAndMain(TraceGraph g, TraceIndex index)
+    {
         // 인터페이스 메서드: 구현 후보(Roslyn 상속 정보), 바깥 라이브러리: 외부
         var load = g.Nodes.Values.Single(n => n.Name == "Game::Common::IRepository::Load");
         Assert.Equal(StopReason.NoDefinition, load.Stop);
@@ -112,22 +117,10 @@ public class CSharpAdapterTests
         var data = Directory.CreateTempSubdirectory("rt-cs-data").FullName;
         try
         {
-            var app = Directory.CreateDirectory(Path.Combine(root, "App")).FullName;
-            File.WriteAllText(Path.Combine(app, "App.csproj"),
-                "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>Exe</OutputType>" +
-                "</PropertyGroup></Project>");
-            // 같은 폴더에 하나 더
-            File.WriteAllText(Path.Combine(app, "App.Other.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\" />");
-            File.WriteAllText(Path.Combine(app, "Program.cs"), "Work.A();\nWork.B();\n");
-            File.WriteAllText(Path.Combine(app, "Work.cs"),
-                "static class Work\n{\n    public static void A() { C(); D(); }\n    public static void B() { }\n" +
-                "    static void C() { }\n    static void D() { }\n}\n");
+            WriteTopLevelApp(root);
 
             var s = CSharpTargetDetector.Suggest(root, "top");
-            var start = Assert.Single(s.Presets, p => p.IsEnabled);
-            // 최상위 문도 시작 지점
-            Assert.Equal("시작 함수", start.Preset.Name);
-            Assert.Contains("최상위 문(App/Program.cs)", start.Samples);
+            AssertTopLevelStart(s);
 
             var g =
                 await new CSharpTraceAnalyzer().AnalyzeAsync(s.Config, new WorkPaths(data, "top"), null,
@@ -138,18 +131,46 @@ public class CSharpAdapterTests
             // Main, A, B, C, D
             Assert.Equal(5, g.Nodes.Count);
 
-            // 상한은 노드를 만들기 전에
-            s.Config.MaxNodes = 3;
-            var cut =
-                await new CSharpTraceAnalyzer().AnalyzeAsync(s.Config, new WorkPaths(data, "top"), null,
-                                                             CancellationToken.None);
-            Assert.Equal(3, cut.Nodes.Count);
-            Assert.Contains(cut.Diagnostics, d => d.Contains("노드 수 제한(3)", StringComparison.Ordinal));
+            await AssertNodeLimitAsync(s.Config, data);
         }
         finally
         {
             Directory.Delete(root, recursive: true);
             Directory.Delete(data, recursive: true);
         }
+    }
+
+    // 최상위 문도 시작 지점
+    private static void AssertTopLevelStart(TargetSuggestion s)
+    {
+        var start = Assert.Single(s.Presets, p => p.IsEnabled);
+        Assert.Equal("시작 함수", start.Preset.Name);
+        Assert.Contains("최상위 문(App/Program.cs)", start.Samples);
+    }
+
+    // 최상위 문만 있는 App 프로젝트. 같은 폴더에 .csproj 가 둘이다.
+    private static void WriteTopLevelApp(string root)
+    {
+        var app = Directory.CreateDirectory(Path.Combine(root, "App")).FullName;
+        File.WriteAllText(Path.Combine(app, "App.csproj"),
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>Exe</OutputType>" +
+            "</PropertyGroup></Project>");
+        // 같은 폴더에 하나 더
+        File.WriteAllText(Path.Combine(app, "App.Other.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+        File.WriteAllText(Path.Combine(app, "Program.cs"), "Work.A();\nWork.B();\n");
+        File.WriteAllText(Path.Combine(app, "Work.cs"),
+            "static class Work\n{\n    public static void A() { C(); D(); }\n    public static void B() { }\n" +
+            "    static void C() { }\n    static void D() { }\n}\n");
+    }
+
+    // 상한은 노드를 만들기 전에
+    private static async Task AssertNodeLimitAsync(TargetConfig config, string data)
+    {
+        config.MaxNodes = 3;
+        var cut =
+            await new CSharpTraceAnalyzer().AnalyzeAsync(config, new WorkPaths(data, "top"), null,
+                                                         CancellationToken.None);
+        Assert.Equal(3, cut.Nodes.Count);
+        Assert.Contains(cut.Diagnostics, d => d.Contains("노드 수 제한(3)", StringComparison.Ordinal));
     }
 }

@@ -45,41 +45,47 @@ public class ConfigTests
         Assert.Equal((2, 3), CppTraceAnalyzer.ToLineColumn("ab\ncdef", 6));
     }
 
+    // 저장소 루트를 RepoRoot 로 정하는 Directory.Build.props
+    private const string DirectoryBuildProps = """
+        <Project>
+          <PropertyGroup>
+            <RepoRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)'))</RepoRoot>
+          </PropertyGroup>
+        </Project>
+        """;
+
+    // Release 와 Debug 설정이 다른 vcxproj(Debug|x64 를 읽어야 한다)
+    private const string GameVcxproj = """
+        <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+          <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+            <ClCompile>
+              <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+            </ClCompile>
+          </ItemDefinitionGroup>
+          <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+            <ClCompile>
+              <AdditionalIncludeDirectories>
+                $(ProjectDir)Src;$(RepoRoot)3rd\inc;%(AdditionalIncludeDirectories)
+              </AdditionalIncludeDirectories>
+              <PreprocessorDefinitions>_DEBUG;GAME;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+              <LanguageStandard>stdcpp20</LanguageStandard>
+            </ClCompile>
+          </ItemDefinitionGroup>
+          <ItemGroup><ClCompile Include="Src\main.cpp" /></ItemGroup>
+        </Project>
+        """;
+
     [Fact]
     public void Vcxproj에서_include와_매크로를_읽음()
     {
         var root = Directory.CreateTempSubdirectory("rt-vcx").FullName;
         try
         {
-            File.WriteAllText(Path.Combine(root, "Directory.Build.props"), """
-                <Project>
-                  <PropertyGroup>
-                    <RepoRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)'))</RepoRoot>
-                  </PropertyGroup>
-                </Project>
-                """);
+            File.WriteAllText(Path.Combine(root, "Directory.Build.props"), DirectoryBuildProps);
             var proj = Directory.CreateDirectory(Path.Combine(root, "Server", "Game")).FullName;
             Directory.CreateDirectory(Path.Combine(proj, "Src"));
             File.WriteAllText(Path.Combine(proj, "Src", "main.cpp"), "int main() {}");
-            File.WriteAllText(Path.Combine(proj, "Game.vcxproj"), """
-                <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
-                  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
-                    <ClCompile>
-                      <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-                    </ClCompile>
-                  </ItemDefinitionGroup>
-                  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
-                    <ClCompile>
-                      <AdditionalIncludeDirectories>
-                        $(ProjectDir)Src;$(RepoRoot)3rd\inc;%(AdditionalIncludeDirectories)
-                      </AdditionalIncludeDirectories>
-                      <PreprocessorDefinitions>_DEBUG;GAME;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-                      <LanguageStandard>stdcpp20</LanguageStandard>
-                    </ClCompile>
-                  </ItemDefinitionGroup>
-                  <ItemGroup><ClCompile Include="Src\main.cpp" /></ItemGroup>
-                </Project>
-                """);
+            File.WriteAllText(Path.Combine(proj, "Game.vcxproj"), GameVcxproj);
 
             var config =
                 new TargetConfig { Name = "t", Root = root, Cpp = new CppOptions { ShouldDetectMsvc = false } };

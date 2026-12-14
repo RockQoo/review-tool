@@ -133,8 +133,8 @@ public class CompareTests
         return g;
     }
 
-    [Fact]
-    public void 본문_시그니처_추가_삭제_호출_변화를_가른다()
+    // 고치기 전: H → A, B(int), Old
+    private static TraceGraph BeforeEdit()
     {
         var before = Graph(
             Fn("H", "void H() { A(); }"),
@@ -143,7 +143,12 @@ public class CompareTests
             Fn("Old", "void Old() { z = 3; }"));
         before.Edges.Add(new TraceEdge { From = "H@id", To = "A@id" });
         before.EntryPoints.Add(new EntryPoint { NodeId = "H@id", Label = "P", Group = "G" });
+        return before;
+    }
 
+    // 고친 뒤: H 본문 변경(C 호출 추가), B 시그니처 변경, C·New 추가, Old 삭제
+    private static TraceGraph AfterEdit()
+    {
         var after = Graph(
             Fn("H", "void H() { A(); C(); }"),
             Fn("A", "void A() { x = 1; }"),
@@ -153,6 +158,14 @@ public class CompareTests
         after.Edges.Add(new TraceEdge { From = "H@id", To = "A@id" });
         after.Edges.Add(new TraceEdge { From = "H@id", To = "C@id" });
         after.EntryPoints.Add(new EntryPoint { NodeId = "H@id", Label = "P", Group = "G" });
+        return after;
+    }
+
+    [Fact]
+    public void 본문_시그니처_추가_삭제_호출_변화를_가른다()
+    {
+        var before = BeforeEdit();
+        var after = AfterEdit();
 
         var r = SnapshotComparer.Compare(before, after);
 
@@ -190,12 +203,7 @@ public class CompareTests
     [Fact]
     public async Task 실제_수정_전후를_비교한다Async()
     {
-        string clangd;
-        try
-        {
-            clangd = ClangdSession.FindClangd("");
-        }
-        catch (FileNotFoundException)
+        if (FindClangdOrNull() is not { } clangd)
         {
             return;
         }
@@ -204,48 +212,74 @@ public class CompareTests
         {
             var root = Path.Combine(work, "mini");
             CopyDir(Path.Combine(AppContext.BaseDirectory, "Fixtures", "mini"), root);
-            var config = new TargetConfig
-            {
-                Name = "mini",
-                Root = root,
-                EntryPoints = [new EntryPointRule
-                {
-                    Name = "Register",
-                    Pattern = @"Register\(\s*&(?<class>\w+)::(?<method>\w+)\s*\)"
-                }],
-                Cpp = new CppOptions
-                {
-                    Clangd = clangd,
-                    CompileFrom = "flags",
-                    Standard = "c++20",
-                    ExtraIncludeDirs = ["Src"],
-                    ShouldDetectMsvc = false,
-                    IndexTimeoutSeconds = 120,
-                },
-            };
+            var config = MiniConfig(clangd, root);
             var paths = new WorkPaths(Path.Combine(work, "data"), "mini");
             var before = await new CppTraceAnalyzer().AnalyzeAsync(config, paths, null, CancellationToken.None);
 
-            // World::Move 가 Broadcast 를 안 부르게 바꾼다(AI 가 흐름을 바꾼 상황)
-            var world = Path.Combine(root, "Src", "World.cpp");
-            File.WriteAllText(world,
-                              File.ReadAllText(world).Replace("    Broadcast(session);\n", "    (void)session;\n"));
+            RemoveBroadcastCall(root);
             Assert.Equal(FreshnessState.Stale,
                 Freshness.Evaluate(before, new CppTraceAnalyzer().EnumerateInputs(config), config.ContentHash()).State);
 
             var after = await new CppTraceAnalyzer().AnalyzeAsync(config, paths, null, CancellationToken.None);
             var r = SnapshotComparer.Compare(before, after);
 
-            Assert.Contains(r.BodyChangedFunctions, f => f.Name == "World::Move");
-            Assert.Contains(("World::Move", "World::Broadcast"), r.RemovedCalls);
-            // 이제 진입점에서 닿지 않음
-            Assert.Contains(r.RemovedFunctions, f => f.Name == "World::Broadcast");
+            AssertBroadcastRemoved(r);
         }
         finally
         {
             Directory.Delete(work, recursive: true);
         }
     }
+
+    // World::Move 가 Broadcast 를 안 부르게 바꾼다(AI 가 흐름을 바꾼 상황)
+    private static void RemoveBroadcastCall(string root)
+    {
+        var world = Path.Combine(root, "Src", "World.cpp");
+        File.WriteAllText(world,
+                          File.ReadAllText(world).Replace("    Broadcast(session);\n", "    (void)session;\n"));
+    }
+
+    private static void AssertBroadcastRemoved(SnapshotComparer.CompareResult r)
+    {
+        Assert.Contains(r.BodyChangedFunctions, f => f.Name == "World::Move");
+        Assert.Contains(("World::Move", "World::Broadcast"), r.RemovedCalls);
+        // 이제 진입점에서 닿지 않음
+        Assert.Contains(r.RemovedFunctions, f => f.Name == "World::Broadcast");
+    }
+
+    // clangd 를 찾지 못하면 null(그 PC 에서는 테스트를 건너뛴다)
+    private static string? FindClangdOrNull()
+    {
+        try
+        {
+            return ClangdSession.FindClangd("");
+        }
+        catch (FileNotFoundException)
+        {
+            return null;
+        }
+    }
+
+    private static TargetConfig MiniConfig(string clangd, string root) =>
+        new()
+        {
+            Name = "mini",
+            Root = root,
+            EntryPoints = [new EntryPointRule
+            {
+                Name = "Register",
+                Pattern = @"Register\(\s*&(?<class>\w+)::(?<method>\w+)\s*\)"
+            }],
+            Cpp = new CppOptions
+            {
+                Clangd = clangd,
+                CompileFrom = "flags",
+                Standard = "c++20",
+                ExtraIncludeDirs = ["Src"],
+                ShouldDetectMsvc = false,
+                IndexTimeoutSeconds = 120,
+            },
+        };
 
     private static void CopyDir(string from, string to)
     {

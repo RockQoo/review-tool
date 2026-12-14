@@ -121,12 +121,7 @@ public class MacroEntryTests
     [Fact]
     public async Task 매크로_진입점은_제_본문의_호출만_잇는다Async()
     {
-        string clangd;
-        try
-        {
-            clangd = ClangdSession.FindClangd("");
-        }
-        catch (FileNotFoundException)
+        if (FindClangdOrNull() is not { } clangd)
         {
             return;
         }
@@ -134,85 +129,115 @@ public class MacroEntryTests
         var data = Directory.CreateTempSubdirectory("rt-e2e-macro").FullName;
         try
         {
-            var config = new TargetConfig
-            {
-                Name = "gtest",
-                Root = Fixture,
-                EntryPoints =
-                [
-                    new EntryPointRule
-                    {
-                        Name = "gtest 테스트",
-                        Pattern = @"^TEST(?:_F|_P)?\(\s*(?<class>\w+)\s*,\s*(?<method>\w+)\s*\)",
-                        Files = ["**/*.cpp"],
-                        IsMacro = true,
-                    },
-                ],
-                Cpp = new CppOptions
-                {
-                    Clangd = clangd,
-                    CompileFrom = "flags",
-                    Standard = "c++20",
-                    ExtraIncludeDirs = ["Src", "Ext"],
-                    ShouldDetectMsvc = false,
-                    IndexTimeoutSeconds = 120,
-                },
-                ExcludePatterns = ["Ext/**"],
-            };
+            var config = GtestConfig(clangd);
 
             var graph =
                 await new CppTraceAnalyzer().AnalyzeAsync(config, new WorkPaths(data, "gtest"), null,
                                                           CancellationToken.None);
 
-            Assert.Equal(["Adds", "Comments", "Externals", "OneLine", "Sibling", "Streams", "Templates"],
-                         graph.EntryPoints.Select(e => e.Label).Order());
-            // 진입점 파일이 한 폴더뿐이라 묶음 이름은 클래스(테스트 묶음)만 남는다
-            Assert.All(graph.EntryPoints, e => Assert.Equal("Calc", e.Group));
-
-            List<string> CalleesOf(string label)
-            {
-                var id = graph.EntryPoints.Single(e => e.Label == label).NodeId;
-                return graph.Edges.Where(e => e.From == id).Select(e => graph.Nodes[e.To].Name).ToList();
-            }
-
-            // 같은 매크로로 만든 두 테스트의 호출이 섞이지 않는다. 매크로 인자 안의 호출(EXPECT_EQ(calc.Add(..)))도 잡고,
-            // 주석·문자열 속 이름은 잡지 않는다.
-            var adds = CalleesOf("Adds");
-            Assert.Equal(["Calc::Add"], adds);
-
-            // 연산자 호출(calc << 5)도 소속까지 풀린다
-            var streams = CalleesOf("Streams");
-            Assert.Contains("Calc::operator<<", streams);
-            Assert.Contains("Twice", streams);
-            Assert.DoesNotContain("Calc::Add", streams);
-
-            // 한 줄로 쓴 본문(TEST(S, N) { Foo(); })도 호출을 잡는다
-            Assert.Equal(["Twice"], CalleesOf("OneLine"));
-            // 같은 줄에 이어지는 다른 함수(Helper)의 호출은 이 테스트 것이 아니다
-            Assert.Equal(["Twice"], CalleesOf("Sibling"));
-            // 블록 주석(여러 줄 포함) 속 중괄호를 본문 끝으로 보지 않는다. 두 호출 위치가 모두 남는다
-            var commentsId = graph.EntryPoints.Single(e => e.Label == "Comments").NodeId;
-            var twice = graph.Edges.Single(e => e.From == commentsId);
-            Assert.Equal("Twice", graph.Nodes[twice.To].Name);
-            Assert.Equal(2, twice.CallSites.Count);
-
-            // 중첩 템플릿 인자 호출(Count<Box<Box<int>>>(n))과 숫자 구분자(1'000) 뒤의 호출
-            Assert.Equal(["Count"], CalleesOf("Templates"));
-
-            // 범위 밖 같은 헤더의 동명 함수는 소속으로 갈린다
-            var externals = CalleesOf("Externals");
-            Assert.Contains("left::Send", externals);
-            Assert.Contains("right::Send", externals);
-
-            // 노드는 테스트 이름과 본문을 가리킨다
-            var addsNode = graph.Nodes[graph.EntryPoints.Single(e => e.Label == "Adds").NodeId];
-            Assert.Equal("Calc::Adds", addsNode.Name);
-            Assert.Equal("Tests/CalcTest.cpp", addsNode.File);
-            Assert.Contains("calc.Add(1, 2)", addsNode.Code);
+            AssertMacroBodies(graph);
+            AssertCommentsTemplatesExternals(graph);
+            AssertAddsNode(graph);
         }
         finally
         {
             Directory.Delete(data, recursive: true);
         }
+    }
+
+    // clangd 를 찾지 못하면 null(그 PC 에서는 테스트를 건너뛴다)
+    private static string? FindClangdOrNull()
+    {
+        try
+        {
+            return ClangdSession.FindClangd("");
+        }
+        catch (FileNotFoundException)
+        {
+            return null;
+        }
+    }
+
+    private static TargetConfig GtestConfig(string clangd) =>
+        new()
+        {
+            Name = "gtest",
+            Root = Fixture,
+            EntryPoints =
+            [
+                new EntryPointRule
+                {
+                    Name = "gtest 테스트",
+                    Pattern = @"^TEST(?:_F|_P)?\(\s*(?<class>\w+)\s*,\s*(?<method>\w+)\s*\)",
+                    Files = ["**/*.cpp"],
+                    IsMacro = true,
+                },
+            ],
+            Cpp = new CppOptions
+            {
+                Clangd = clangd,
+                CompileFrom = "flags",
+                Standard = "c++20",
+                ExtraIncludeDirs = ["Src", "Ext"],
+                ShouldDetectMsvc = false,
+                IndexTimeoutSeconds = 120,
+            },
+            ExcludePatterns = ["Ext/**"],
+        };
+
+    // 노드는 테스트 이름과 본문을 가리킨다
+    private static void AssertAddsNode(TraceGraph graph)
+    {
+        var addsNode = graph.Nodes[graph.EntryPoints.Single(e => e.Label == "Adds").NodeId];
+        Assert.Equal("Calc::Adds", addsNode.Name);
+        Assert.Equal("Tests/CalcTest.cpp", addsNode.File);
+        Assert.Contains("calc.Add(1, 2)", addsNode.Code);
+    }
+
+    private static List<string> CalleesOf(TraceGraph graph, string label)
+    {
+        var id = graph.EntryPoints.Single(e => e.Label == label).NodeId;
+        return graph.Edges.Where(e => e.From == id).Select(e => graph.Nodes[e.To].Name).ToList();
+    }
+
+    private static void AssertMacroBodies(TraceGraph graph)
+    {
+        Assert.Equal(["Adds", "Comments", "Externals", "OneLine", "Sibling", "Streams", "Templates"],
+                     graph.EntryPoints.Select(e => e.Label).Order());
+        // 진입점 파일이 한 폴더뿐이라 묶음 이름은 클래스(테스트 묶음)만 남는다
+        Assert.All(graph.EntryPoints, e => Assert.Equal("Calc", e.Group));
+
+        // 같은 매크로로 만든 두 테스트의 호출이 섞이지 않는다. 매크로 인자 안의 호출(EXPECT_EQ(calc.Add(..)))도 잡고,
+        // 주석·문자열 속 이름은 잡지 않는다.
+        var adds = CalleesOf(graph, "Adds");
+        Assert.Equal(["Calc::Add"], adds);
+
+        // 연산자 호출(calc << 5)도 소속까지 풀린다
+        var streams = CalleesOf(graph, "Streams");
+        Assert.Contains("Calc::operator<<", streams);
+        Assert.Contains("Twice", streams);
+        Assert.DoesNotContain("Calc::Add", streams);
+
+        // 한 줄로 쓴 본문(TEST(S, N) { Foo(); })도 호출을 잡는다
+        Assert.Equal(["Twice"], CalleesOf(graph, "OneLine"));
+        // 같은 줄에 이어지는 다른 함수(Helper)의 호출은 이 테스트 것이 아니다
+        Assert.Equal(["Twice"], CalleesOf(graph, "Sibling"));
+    }
+
+    private static void AssertCommentsTemplatesExternals(TraceGraph graph)
+    {
+        // 블록 주석(여러 줄 포함) 속 중괄호를 본문 끝으로 보지 않는다. 두 호출 위치가 모두 남는다
+        var commentsId = graph.EntryPoints.Single(e => e.Label == "Comments").NodeId;
+        var twice = graph.Edges.Single(e => e.From == commentsId);
+        Assert.Equal("Twice", graph.Nodes[twice.To].Name);
+        Assert.Equal(2, twice.CallSites.Count);
+
+        // 중첩 템플릿 인자 호출(Count<Box<Box<int>>>(n))과 숫자 구분자(1'000) 뒤의 호출
+        Assert.Equal(["Count"], CalleesOf(graph, "Templates"));
+
+        // 범위 밖 같은 헤더의 동명 함수는 소속으로 갈린다
+        var externals = CalleesOf(graph, "Externals");
+        Assert.Contains("left::Send", externals);
+        Assert.Contains("right::Send", externals);
     }
 }

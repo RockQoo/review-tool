@@ -66,6 +66,18 @@ public class EntryKindTests
         Register = @"\bRegist\(\s*(?<key>EMsg(?:\.|::)\w+)\s*,\s*&?(?:(?<class>\w+)::)?(?<method>\w+)\s*\)",
     };
 
+    // 레인에 Tick 메시지 핸들러를 등록하는 C# 코드
+    private const string LaneZoneCs = """
+        public enum EMsg { Tick }
+        public class Lane { public void Regist(EMsg m, System.Action a) { } }
+        public class Zone
+        {
+            private readonly Lane _lane = new();
+            public void Init() { _lane.Regist(EMsg.Tick, HandleTick); }
+            public void HandleTick() { }
+        }
+        """;
+
     [Fact]
     public async Task CSharp_메시지_통로_등록이_일반_규칙보다_우선한다Async()
     {
@@ -76,27 +88,8 @@ public class EntryKindTests
             File.WriteAllText(Path.Combine(root, "App.csproj"),
                 """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup>""" +
                 """<TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>""");
-            File.WriteAllText(Path.Combine(root, "Zone.cs"), """
-                public enum EMsg { Tick }
-                public class Lane { public void Regist(EMsg m, System.Action a) { } }
-                public class Zone
-                {
-                    private readonly Lane _lane = new();
-                    public void Init() { _lane.Regist(EMsg.Tick, HandleTick); }
-                    public void HandleTick() { }
-                }
-                """);
-            var handle =
-                CSharpTargetDetector.Presets.Single(p => p.Name.StartsWith("Handle", StringComparison.Ordinal))
-                    .ToRule();
-            var config = new TargetConfig
-            {
-                Name = "k",
-                Root = root,
-                Language = "csharp",
-                EntryPoints = [handle],
-                Channels = [s_lane]
-            };
+            File.WriteAllText(Path.Combine(root, "Zone.cs"), LaneZoneCs);
+            var config = CSharpLaneConfig(root);
 
             var graph =
                 await new CSharpTraceAnalyzer().AnalyzeAsync(config, new WorkPaths(data, "k"), null,
@@ -112,16 +105,82 @@ public class EntryKindTests
         }
     }
 
+    // Handle 로 시작하는 함수 규칙(일반 규칙)과 레인 통로를 함께 켠 C# 설정
+    private static TargetConfig CSharpLaneConfig(string root)
+    {
+        var handle =
+            CSharpTargetDetector.Presets.Single(p => p.Name.StartsWith("Handle", StringComparison.Ordinal))
+                .ToRule();
+        return new TargetConfig
+        {
+            Name = "k",
+            Root = root,
+            Language = "csharp",
+            EntryPoints = [handle],
+            Channels = [s_lane]
+        };
+    }
+
+    // clangd 를 찾지 못하면 null(그 PC 에서는 테스트를 건너뛴다)
+    private static string? FindClangdOrNull()
+    {
+        try
+        {
+            return ClangdSession.FindClangd("");
+        }
+        catch (FileNotFoundException)
+        {
+            return null;
+        }
+    }
+
+    // Handle 로 시작하는 함수 규칙(일반 규칙)과 레인 통로를 함께 켠 C++ 설정
+    private static TargetConfig CppLaneConfig(string clangd, string root)
+    {
+        var handle =
+            CppTargetDetector.Presets.Single(p => p.Name.StartsWith("Handle", StringComparison.Ordinal)).ToRule();
+        return new TargetConfig
+        {
+            Name = "k",
+            Root = root,
+            EntryPoints = [handle],
+            Channels = [s_lane],
+            Cpp = new CppOptions
+            {
+                Clangd = clangd,
+                CompileFrom = "flags",
+                Standard = "c++20",
+                ShouldDetectMsvc = false,
+                IndexTimeoutSeconds = 120
+            },
+        };
+    }
+
+    // 레인에 Tick 메시지 핸들러를 등록하는 C++ 코드
+    private const string LaneZoneCpp = """
+        enum class EMsg { Tick };
+        struct Zone;
+        struct Lane { void Regist(EMsg m, void (Zone::*h)()) {} };
+        struct Zone
+        {
+            Lane lane;
+            void Init();
+            void HandleTick();
+        };
+        void Zone::Init()
+        {
+            lane.Regist(EMsg::Tick, &Zone::HandleTick);
+        }
+        void Zone::HandleTick()
+        {
+        }
+        """;
+
     // 실제 clangd 로 분석한다. clangd 가 없는 PC 에서는 아무것도 하지 않고 통과한다.
     [Fact]
     public async Task Cpp_메시지_통로_등록이_일반_규칙보다_우선한다Async()
     {
-        string clangd;
-        try
-        {
-            clangd = ClangdSession.FindClangd("");
-        }
-        catch (FileNotFoundException)
+        if (FindClangdOrNull() is not { } clangd)
         {
             return;
         }
@@ -129,41 +188,8 @@ public class EntryKindTests
         var data = Directory.CreateTempSubdirectory("rt-kind-cpp-data").FullName;
         try
         {
-            File.WriteAllText(Path.Combine(root, "Zone.cpp"), """
-                enum class EMsg { Tick };
-                struct Zone;
-                struct Lane { void Regist(EMsg m, void (Zone::*h)()) {} };
-                struct Zone
-                {
-                    Lane lane;
-                    void Init();
-                    void HandleTick();
-                };
-                void Zone::Init()
-                {
-                    lane.Regist(EMsg::Tick, &Zone::HandleTick);
-                }
-                void Zone::HandleTick()
-                {
-                }
-                """);
-            var handle =
-                CppTargetDetector.Presets.Single(p => p.Name.StartsWith("Handle", StringComparison.Ordinal)).ToRule();
-            var config = new TargetConfig
-            {
-                Name = "k",
-                Root = root,
-                EntryPoints = [handle],
-                Channels = [s_lane],
-                Cpp = new CppOptions
-                {
-                    Clangd = clangd,
-                    CompileFrom = "flags",
-                    Standard = "c++20",
-                    ShouldDetectMsvc = false,
-                    IndexTimeoutSeconds = 120
-                },
-            };
+            File.WriteAllText(Path.Combine(root, "Zone.cpp"), LaneZoneCpp);
+            var config = CppLaneConfig(clangd, root);
 
             var graph =
                 await new CppTraceAnalyzer().AnalyzeAsync(config, new WorkPaths(data, "k"), null,

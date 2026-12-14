@@ -34,13 +34,7 @@ public class TargetDetectorTests
         var root = Directory.CreateTempSubdirectory("rt-detect").FullName;
         try
         {
-            var src = Directory.CreateDirectory(Path.Combine(root, "Server", "Game", "Src")).FullName;
-            File.WriteAllText(Path.Combine(root, "Server", "Game", "Game.vcxproj"),
-                """<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">""" +
-                """<ItemGroup><ClCompile Include="Src\a.cpp" /></ItemGroup></Project>""");
-            File.WriteAllText(Path.Combine(src, "a.cpp"), "void A::Init()\n{\n    table[Id::X] = &A::HandleX;\n}\n");
-            Directory.CreateDirectory(Path.Combine(root, "3rd", "lib"));
-            File.WriteAllText(Path.Combine(root, "3rd", "lib", "x.vcxproj"), "<Project />");
+            WriteServerAndThirdParty(root);
 
             var s = CppTargetDetector.Suggest(root, "My Server!");
 
@@ -52,19 +46,36 @@ public class TargetDetectorTests
             Assert.True(table.IsEnabled);
             Assert.Equal(["A::HandleX"], table.Samples);
 
-            // 저장 → 같은 이름은 덮어쓰기 거부
-            var targets = Path.Combine(root, "targets-out");
-            var path = s.Config.Save(targets);
-            Assert.Equal("my-server", TargetConfig.Load(path).Name);
-            Assert.Throws<IOException>(() => s.Config.Save(targets));
-            // 사람이 고치는 파일이라 한글이 \uXXXX 로 바뀌면 안 된다
-            var json = File.ReadAllText(path);
-            Assert.Contains("핸들러 표 대입", json);
-            Assert.DoesNotContain("\\u", json);
+            AssertSaveKeepsKorean(s.Config, root);
         }
         finally
         {
             Directory.Delete(root, recursive: true);
         }
+    }
+
+    // Server/Game 에 vcxproj 와 핸들러 표 대입 코드, 3rd/lib 에 서드파티 vcxproj
+    private static void WriteServerAndThirdParty(string root)
+    {
+        var src = Directory.CreateDirectory(Path.Combine(root, "Server", "Game", "Src")).FullName;
+        File.WriteAllText(Path.Combine(root, "Server", "Game", "Game.vcxproj"),
+            """<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">""" +
+            """<ItemGroup><ClCompile Include="Src\a.cpp" /></ItemGroup></Project>""");
+        File.WriteAllText(Path.Combine(src, "a.cpp"), "void A::Init()\n{\n    table[Id::X] = &A::HandleX;\n}\n");
+        Directory.CreateDirectory(Path.Combine(root, "3rd", "lib"));
+        File.WriteAllText(Path.Combine(root, "3rd", "lib", "x.vcxproj"), "<Project />");
+    }
+
+    private static void AssertSaveKeepsKorean(TargetConfig config, string root)
+    {
+        // 저장 → 같은 이름은 덮어쓰기 거부
+        var targets = Path.Combine(root, "targets-out");
+        var path = config.Save(targets);
+        Assert.Equal("my-server", TargetConfig.Load(path).Name);
+        Assert.Throws<IOException>(() => config.Save(targets));
+        // 사람이 고치는 파일이라 한글이 \uXXXX 로 바뀌면 안 된다
+        var json = File.ReadAllText(path);
+        Assert.Contains("핸들러 표 대입", json);
+        Assert.DoesNotContain("\\u", json);
     }
 }

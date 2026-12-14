@@ -70,12 +70,7 @@ public class ReviewLogTests
             Assert.Contains("메모 한글", File.ReadAllText(path));
             Assert.Empty(Directory.GetFiles(dir, "*.tmp"));
 
-            // 다시 분석해 id 가 바뀌어도 이름·시그니처가 같으면 같은 함수
-            var renamedId = Fn("A2", "A", "{ B(); }");
-            Assert.Equal(State.Checked, back.StateOf(renamedId));
-            renamedId.Signature = "(int)";
-            // 시그니처가 생기면 다른 열쇠
-            Assert.Equal(State.None, back.StateOf(renamedId));
+            AssertKeyIsNameAndSignature(back);
 
             File.WriteAllText(path, "{ 깨진");
             // 깨진 파일은 빈 기록으로
@@ -85,5 +80,15 @@ public class ReviewLogTests
         {
             Directory.Delete(dir, recursive: true);
         }
+    }
+
+    private static void AssertKeyIsNameAndSignature(ReviewLog back)
+    {
+        // 다시 분석해 id 가 바뀌어도 이름·시그니처가 같으면 같은 함수
+        var renamedId = Fn("A2", "A", "{ B(); }");
+        Assert.Equal(State.Checked, back.StateOf(renamedId));
+        renamedId.Signature = "(int)";
+        // 시그니처가 생기면 다른 열쇠
+        Assert.Equal(State.None, back.StateOf(renamedId));
     }
 }

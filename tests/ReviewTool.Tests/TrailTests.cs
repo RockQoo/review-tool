@@ -1,10 +1,9 @@
 using ReviewTool.Core;
-using ReviewTool.Cpp;
 
 namespace ReviewTool.Tests;
 
 // 트레일(8-A) 트리 규칙·저장·지금 코드에서 다시 찾기. 언어 서버 없이 돈다(범위 찾기는 C++ 의 소스 텍스트 규칙).
-public class TrailTests
+public partial class TrailTests
 {
     private static DefinitionTarget Target(string name, string file = "Src/A.cpp", Int32 line = 1, string sig = "") =>
         new()
@@ -106,14 +105,7 @@ public class TrailTests
             TrailStore.Save(paths, trail);
             Assert.True(File.Exists(Path.Combine(data, "t", "trails", trail.Id + ".json")));
 
-            var loaded = TrailStore.Load(paths, trail.Id)!;
-            Assert.Equal("로그인 흐름", loaded.Name);
-            Assert.Equal(["Root", "A", "B"], loaded.Nodes.Select(n => n.Name));
-            Assert.Equal(loaded.Nodes[0].Id, loaded.Nodes[1].ParentId);
-            Assert.Equal(loaded.Nodes[1].Id, loaded.Nodes[2].ParentId);
-            Assert.Equal(4, loaded.Nodes[1].Site!.Column);
-            Assert.Equal("A", loaded.Nodes[1].Site!.Text);
-            Assert.Equal(trail.Nodes[2].Key, loaded.Nodes[2].Key);
+            AssertLoadedAsSaved(paths, trail);
             Assert.Single(TrailStore.List(paths));
 
             Assert.Throws<ArgumentException>(() => TrailStore.PathOf(paths, "../x"));
@@ -127,60 +119,16 @@ public class TrailTests
         }
     }
 
-    // 다시 분석하거나 코드를 고친 뒤: 옮겨지면 Moved, 본문이 바뀌면 Changed("바뀜"), 없어지면 Missing. 노드는 지우지 않는다.
-    [Fact]
-    public void 코드가_바뀐_뒤_노드를_지금_코드에서_다시_찾는다()
+    private static void AssertLoadedAsSaved(WorkPaths paths, Trail trail)
     {
-        var root = Directory.CreateTempSubdirectory("rt-trail-src").FullName;
-        try
-        {
-            var file = Path.Combine(root, "A.cpp");
-            File.WriteAllText(file, "void Move(int x)\n{\n    Step(x);\n}\n");
-            var finder =
-                new ClangdDefinitionResolver(new TargetConfig { Root = root },
-                                             new WorkPaths(root, "w", shouldCreate: false));
-            string[] Read(string p) => File.Exists(p) ? File.ReadAllLines(p) : [];
-
-            var target = new DefinitionTarget
-            {
-                Name = "Move",
-                File = "A.cpp",
-                NameLine = 1,
-                NameColumn = 5,
-                Kind = DefinitionKind.Function
-            };
-            TrailSource.Fill(target, Read(file), finder);
-            Assert.Equal((1, 4, true), (target.StartLine, target.EndLine, target.HasBody));
-            var node = Trail.Start(target).Root;
-
-            Assert.Equal(TrailState.Same, TrailLocator.Locate(node, root, finder, Read).State);
-
-            // 위에 다른 함수가 생겨 아래로 옮겨짐(본문 같음)
-            File.WriteAllText(file, "void Other()\n{\n}\n\nvoid Move(int x)\n{\n    Step(x);\n}\n");
-            var moved = TrailLocator.Locate(node, root, finder, Read);
-            Assert.Equal(TrailState.Moved, moved.State);
-            Assert.Equal(5, moved.StartLine);
-
-            // 주석만 바뀐 것은 바뀜이 아니다(지문은 공백·주석 무시)
-            File.WriteAllText(file, "void Move(int x)\n{\n    Step(x); // 한 걸음\n}\n");
-            Assert.Equal(TrailState.Same, TrailLocator.Locate(node, root, finder, Read).State);
-
-            // 본문이 바뀜
-            File.WriteAllText(file, "void Move(int x)\n{\n    Step(x + 1);\n}\n");
-            var changed = TrailLocator.Locate(node, root, finder, Read);
-            Assert.Equal(TrailState.Changed, changed.State);
-            Assert.Contains("x + 1", string.Join('\n', changed.Lines));
-            node.Accept(changed);
-            Assert.Equal(TrailState.Same, TrailLocator.Locate(node, root, finder, Read).State);
-
-            // 시그니처가 바뀌면 찾지 못함(조용히 다른 함수에 붙지 않는다)
-            File.WriteAllText(file, "void Move(int x, int y)\n{\n    Step(x);\n}\n");
-            Assert.Equal(TrailState.Missing, TrailLocator.Locate(node, root, finder, Read).State);
-        }
-        finally
-        {
-            Directory.Delete(root, recursive: true);
-        }
+        var loaded = TrailStore.Load(paths, trail.Id)!;
+        Assert.Equal("로그인 흐름", loaded.Name);
+        Assert.Equal(["Root", "A", "B"], loaded.Nodes.Select(n => n.Name));
+        Assert.Equal(loaded.Nodes[0].Id, loaded.Nodes[1].ParentId);
+        Assert.Equal(loaded.Nodes[1].Id, loaded.Nodes[2].ParentId);
+        Assert.Equal(4, loaded.Nodes[1].Site!.Column);
+        Assert.Equal("A", loaded.Nodes[1].Site!.Text);
+        Assert.Equal(trail.Nodes[2].Key, loaded.Nodes[2].Key);
     }
 
     [Fact]
@@ -217,52 +165,8 @@ public class TrailTests
     [Fact]
     public void 분석_결과의_추정_연결을_후보로_더한다()
     {
-        var caller = new TraceNode
-        {
-            Id = "c",
-            Name = "Zone::OnPacket",
-            File = "Z.cpp",
-            StartLine = 1,
-            EndLine = 9,
-            Signature = "void Zone::OnPacket()",
-            Code = "void Zone::OnPacket()\n{\n}"
-        };
-        var dispatch = new TraceNode
-        {
-            Id = "d",
-            Name = "Dispatcher::Dispatch",
-            File = "D.cpp",
-            StartLine = 1,
-            EndLine = 3,
-            Signature = "void Dispatcher::Dispatch()",
-            Code = "x"
-        };
-        var handler = new TraceNode
-        {
-            Id = "h",
-            Name = "Zone::HandleMove",
-            File = "Z.cpp",
-            StartLine = 20,
-            EndLine = 25,
-            Signature = "void Zone::HandleMove()",
-            Code = "void Zone::HandleMove()\n{\n}"
-        };
-        var graph = new TraceGraph
-        {
-            Nodes = { ["c"] = caller, ["d"] = dispatch, ["h"] = handler },
-            Edges =
-            {
-                new TraceEdge { From = "c", To = "d", CallSites = [new SourceRef { File = "Z.cpp", Line = 5 }] },
-                new TraceEdge
-                {
-                    From = "c",
-                    To = "h",
-                    Resolution = "Registration",
-                    CallSites = [new SourceRef { File = "Z.cpp", Line = 5 }]
-                },
-            },
-        };
-        var parent = Trail.Start(TrailSource.FromNode(caller)).Root;
+        var graph = DispatchGraph();
+        var parent = Trail.Start(TrailSource.FromNode(graph.Nodes["c"])).Root;
         var resolved = new DefinitionTarget
         {
             Name = "Dispatcher::Dispatch",
@@ -282,6 +186,44 @@ public class TrailTests
         Assert.Single(
             TrailLinks.Merge(DefinitionResult.Found([resolved]), graph, parent, 6, "", new NoSpan(), _ => []));
     }
+
+    // Zone::OnPacket(c) 5줄에서 Dispatcher::Dispatch(d) 호출, 같은 줄에 등록 핸들러 Zone::HandleMove(h) 추정 연결
+    private static TraceGraph DispatchGraph()
+    {
+        var caller = SignedNode("c", "Zone::OnPacket", "Z.cpp", 1, 9, "void Zone::OnPacket()",
+                                "void Zone::OnPacket()\n{\n}");
+        var dispatch = SignedNode("d", "Dispatcher::Dispatch", "D.cpp", 1, 3, "void Dispatcher::Dispatch()", "x");
+        var handler = SignedNode("h", "Zone::HandleMove", "Z.cpp", 20, 25, "void Zone::HandleMove()",
+                                 "void Zone::HandleMove()\n{\n}");
+        return new TraceGraph
+        {
+            Nodes = { ["c"] = caller, ["d"] = dispatch, ["h"] = handler },
+            Edges =
+            {
+                new TraceEdge { From = "c", To = "d", CallSites = [new SourceRef { File = "Z.cpp", Line = 5 }] },
+                new TraceEdge
+                {
+                    From = "c",
+                    To = "h",
+                    Resolution = "Registration",
+                    CallSites = [new SourceRef { File = "Z.cpp", Line = 5 }]
+                },
+            },
+        };
+    }
+
+    private static TraceNode SignedNode(string id, string name, string file, Int32 start, Int32 end, string signature,
+                                        string code) =>
+        new()
+        {
+            Id = id,
+            Name = name,
+            File = file,
+            StartLine = start,
+            EndLine = end,
+            Signature = signature,
+            Code = code
+        };
 
     private sealed class NoSpan : ISourceSpanFinder
     {

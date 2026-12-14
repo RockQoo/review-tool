@@ -14,6 +14,16 @@ public class ShareReportTests
             RootDirectory = @"C:\Work\Secret\repo",
             Diagnostics = [@"C:\Work\Secret\repo\a.cpp 를 열지 못함"],
         };
+        AddHandlerNode(g);
+        AddCalleeNodes(g);
+        AddOtherNode(g);
+        AddCallsAndEntries(g);
+        return (g, new TraceIndex(g));
+    }
+
+    // 진입점 Login::Handle: DB 표시 줄(12), 락 안 Send(14)
+    private static void AddHandlerNode(TraceGraph g)
+    {
         g.Nodes["H"] = new TraceNode
         {
             Id = "H",
@@ -26,6 +36,10 @@ public class ShareReportTests
                 "    std::lock_guard l(m);\n    Net::Send();\n}",
             TagLines = [new TaggedLine { Line = 12, Tags = ["DB"] }],
         };
+    }
+
+    private static void AddCalleeNodes(TraceGraph g)
+    {
         g.Nodes["D"] = new TraceNode
         {
             Id = "D",
@@ -45,6 +59,11 @@ public class ShareReportTests
             StartLine = 1,
             Code = "void Send() {}"
         };
+    }
+
+    // 진입점 Run 의 노드(Login 흐름과 무관)
+    private static void AddOtherNode(TraceGraph g)
+    {
         g.Nodes["O"] = new TraceNode
         {
             Id = "O",
@@ -54,6 +73,10 @@ public class ShareReportTests
             StartLine = 1,
             Code = "void Run() {}"
         };
+    }
+
+    private static void AddCallsAndEntries(TraceGraph g)
+    {
         g.Edges.Add(new TraceEdge
         {
             From = "H",
@@ -75,7 +98,6 @@ public class ShareReportTests
             RegisteredAt = new SourceRef { File = "src/Login.cpp", Line = 3 }
         });
         g.EntryPoints.Add(new EntryPoint { NodeId = "O", Label = "Run", Group = "Server / Other", Detector = "등록" });
-        return (g, new TraceIndex(g));
     }
 
     private static Checks.Report RunChecks(TraceGraph g, TraceIndex i) =>
