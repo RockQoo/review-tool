@@ -30,6 +30,16 @@ public static partial class CppTargetDetector
     private static readonly string[] s_thirdPartyNames =
         ["3rd", "3rdparty", "third_party", "thirdparty", "external", "externals", "vendor", "deps", "extern"];
 
+    // Presets 배치: 앞 3개는 등록 코드를 직접 찾는 규칙, 4번째는 넓은 규칙(앞 규칙이 하나도 안 걸릴 때만 켬),
+    // 그 뒤는 따로 켜는 규칙(시작·테스트)
+    private const Int32 SpecificPresetCount = 3;
+    private const Int32 BroadPresetIndex = SpecificPresetCount;
+    private const Int32 IndependentPresetStart = BroadPresetIndex + 1;
+    // 안내에 보이는 예시 수
+    private const Int32 MaxSamples = 4;
+    // 서드파티·빌드 결과 폴더를 찾는 깊이
+    private const Int32 ExcludeScanDepth = 3;
+
     public static TargetSuggestion Suggest(string folder, string? name = null)
     {
         var root = Path.GetFullPath(folder).TrimEnd('\\', '/');
@@ -81,7 +91,7 @@ public static partial class CppTargetDetector
 
         // 2) 서드파티·빌드 결과 폴더는 범위에서 뺀다(범위 밖 함수는 "외부"로 보이고 들어가지 않는다).
         //    빌드 폴더에는 CMake 가 만든 .cpp(컴파일러 확인용)가 있어 빼지 않으면 진입점·소스로 섞인다.
-        foreach (var dir in SourceFiles.Directories(root, maxDepth: 3))
+        foreach (var dir in SourceFiles.Directories(root, maxDepth: ExcludeScanDepth))
         {
             var rel = Path.GetRelativePath(root, dir).Replace('\\', '/');
             var leafName = Path.GetFileName(dir).ToLowerInvariant();
@@ -110,16 +120,16 @@ public static partial class CppTargetDetector
         {
             var matches = candidates.Where(f => ReferenceEquals(f.Rule, rules[i])).ToList();
             var samples = matches.Select(f => f.ClassName is null ? f.Method : $"{f.ClassName}::{f.Method}")
-                .Distinct().Take(4).ToList();
+                .Distinct().Take(MaxSamples).ToList();
             presets.Add(
                 new DetectedPreset(Presets[i], matches.Select(f => (f.ClassName, f.Method)).Distinct().Count(),
                                    samples));
         }
-        var specificPresets = presets.Take(3).Where(d => d.Matches > 0).ToList();
+        var specificPresets = presets.Take(SpecificPresetCount).Where(d => d.Matches > 0).ToList();
         var chosenPresets = specificPresets.Count > 0
             ? specificPresets
-            : presets.Skip(3).Take(1).Where(d => d.Matches > 0).ToList();
-        chosenPresets.AddRange(presets.Skip(4).Where(d => d.Matches > 0));
+            : presets.Skip(BroadPresetIndex).Take(1).Where(d => d.Matches > 0).ToList();
+        chosenPresets.AddRange(presets.Skip(IndependentPresetStart).Where(d => d.Matches > 0));
         foreach (var d in presets)
         {
             d.IsEnabled = chosenPresets.Contains(d);
@@ -160,15 +170,18 @@ public static partial class CppTargetDetector
             }
             else if (line.StartsWith("-std=", StringComparison.Ordinal))
             {
-                config.Cpp.Standard = line[5..];
+                config.Cpp.Standard = line["-std=".Length..];
             }
         }
     }
 
+    // include 폴더를 찾는 깊이
+    private const Int32 IncludeScanDepth = 6;
+
     private static List<string> GuessIncludeDirs(string root)
     {
         var dirs = new List<string> { "." };
-        foreach (var dir in SourceFiles.Directories(root, maxDepth: 6))
+        foreach (var dir in SourceFiles.Directories(root, maxDepth: IncludeScanDepth))
         {
             var rel = Path.GetRelativePath(root, dir).Replace('\\', '/');
             var leaf = Path.GetFileName(dir).ToLowerInvariant();

@@ -12,6 +12,9 @@ public sealed record CompileEntry(string Directory, string File, IReadOnlyList<s
 
 public static partial class CompileDatabase
 {
+    // 시스템 헤더 옵션을 끼우기 전 앞부분 인자 수("clang++ -xc++ -std=...")
+    private const Int32 LeadingArgCount = 3;
+
     public static List<CompileEntry> Build(TargetConfig config, Func<string, bool> sourceFilter,
                                            List<string> diagnostics)
     {
@@ -27,7 +30,8 @@ public static partial class CompileDatabase
         // "clang++ -xc++ -std=..." 바로 뒤에 시스템 헤더 옵션을 끼운다
         return entries.Select(e => e with
         {
-            Arguments = [.. e.Arguments.Take(3), .. systemArgs, .. e.Arguments.Skip(3)],
+            Arguments =
+                [.. e.Arguments.Take(LeadingArgCount), .. systemArgs, .. e.Arguments.Skip(LeadingArgCount)],
         })
                    .ToList();
     }

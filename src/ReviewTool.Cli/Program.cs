@@ -13,6 +13,9 @@ return await CliMain.RunAsync(args);
 
 internal static class CliMain
 {
+    // check --strict 에서 확실도 높은 지적이 있을 때의 종료 코드
+    private const Int32 StrictFailureExitCode = 3;
+
     public static async Task<Int32> RunAsync(string[] args)
     {
         if (args.Length >= 2 && args[0] == "init")
@@ -97,7 +100,9 @@ internal static class CliMain
             }
             var report = Checks.Run(config.Checks, loaded, new TraceIndex(loaded), Checks.ReadFrom(config.Root));
             Console.WriteLine(Checks.ToText(loaded, report, config.Name));
-            return args.Contains("--strict") && report.Findings.Any(f => f.Certainty == Certainty.High) ? 3 : 0;
+            return args.Contains("--strict") && report.Findings.Any(f => f.Certainty == Certainty.High)
+                ? StrictFailureExitCode
+                : 0;
         }
 
         if (args[0] == "show")
@@ -158,7 +163,7 @@ internal static class CliMain
     private static void PrintSummary(TraceGraph graph)
     {
         Console.WriteLine($"대상 {graph.TargetName} · 진입점 {graph.EntryPoints.Count} · 노드 {graph.Nodes.Count}" +
-            $" · 호출 {graph.Edges.Count} · {graph.DurationMs / 1000.0:F1}초");
+            $" · 호출 {graph.Edges.Count} · {graph.DurationMs / TraceGraph.MillisecondsPerSecond:F1}초");
         foreach (var groupEntries in graph.EntryPoints.GroupBy(e => e.Group))
         {
             Console.WriteLine($"  {groupEntries.Key}: {string.Join(", ", groupEntries.Select(e => e.Label))}");

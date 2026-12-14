@@ -15,6 +15,9 @@ public static class FlowContext
         public IReadOnlyCollection<string>? ChangedFiles { get; init; }
     }
 
+    // 그대로 보이는 분석 진단 수(넘으면 개수만)
+    private const Int32 MaxDiagnosticsShown = 20;
+
     public static string ToMarkdown(TraceGraph graph, IReadOnlyList<string> pathIds, Options? options = null)
     {
         options ??= new Options();
@@ -114,13 +117,13 @@ public static class FlowContext
         {
             sb.Append("- ").Append(note).Append('\n');
         }
-        foreach (var d in graph.Diagnostics.Take(20))
+        foreach (var d in graph.Diagnostics.Take(MaxDiagnosticsShown))
         {
             sb.Append("- 분석 진단: ").Append(d).Append('\n');
         }
-        if (graph.Diagnostics.Count > 20)
+        if (graph.Diagnostics.Count > MaxDiagnosticsShown)
         {
-            sb.Append("- 분석 진단 ").Append(graph.Diagnostics.Count - 20).Append("개 더 있음\n");
+            sb.Append("- 분석 진단 ").Append(graph.Diagnostics.Count - MaxDiagnosticsShown).Append("개 더 있음\n");
         }
         foreach (var l in Limits)
         {

@@ -8,6 +8,12 @@ public sealed class TraceGraph
 {
     public const Int32 CurrentSchemaVersion = 1;
 
+    // DurationMs 를 초로 보일 때 나누는 값
+    public const double MillisecondsPerSecond = 1000.0;
+
+    // 클래스 다이어그램(Types)에 모으는 클래스 수 상한(C++·C# 어댑터 공통)
+    public const Int32 MaxTypes = 400;
+
     public Int32 SchemaVersion { get; set; } = CurrentSchemaVersion;
     public string TargetName { get; set; } = "";
     public string RootDirectory { get; set; } = "";

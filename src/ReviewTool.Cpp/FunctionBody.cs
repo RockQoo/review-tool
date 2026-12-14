@@ -7,8 +7,11 @@ public static partial class FunctionBody
     // 1부터 세는 줄
     public sealed record Span(Int32 StartLine, Int32 EndLine, bool HasBody);
 
+    private const Int32 DefaultMaxBackLines = 3;
+
     // nameLine0/nameCol 은 0부터 센 이름 위치.
-    public static Span Find(string[] lines, Int32 nameLine0, Int32 nameCol, Int32 maxBackLines = 3)
+    public static Span Find(string[] lines, Int32 nameLine0, Int32 nameCol,
+                            Int32 maxBackLines = DefaultMaxBackLines)
     {
         if (nameLine0 < 0 || nameLine0 >= lines.Length)
         {
@@ -81,6 +84,9 @@ public static partial class FunctionBody
         return new Span(start + 1, nameLine0 + 1, false);
     }
 
+    // 이름 뒤 매개변수 목록을 찾는 줄 수
+    private const Int32 MaxParameterLines = 20;
+
     // 이름 뒤 괄호 안의 매개변수 "타입"만 뽑는다(이름·기본값·공백 차이 제거). 오버로드를 가르는 용도라 근사치다.
     // 예: "(const Common::C2ZMove& packet, int n = 0)" -> ["const Common::C2ZMove&", "int"]
     public static List<string>? ParameterTypes(string[] lines, Int32 nameLine0, Int32 nameCol)
@@ -90,7 +96,7 @@ public static partial class FunctionBody
             return null;
         }
         // 이름 뒤 첫 '(' 부터 짝 ')' 까지 (최대 20줄)
-        var text = string.Join('\n', lines.Skip(nameLine0).Take(20));
+        var text = string.Join('\n', lines.Skip(nameLine0).Take(MaxParameterLines));
         var open = text.IndexOf('(', Math.Min(nameCol, text.Length));
         if (open < 0)
         {
@@ -253,9 +259,12 @@ public static partial class FunctionBody
 
     private static bool IsIdentifierEnd(char c) => char.IsLetterOrDigit(c) || c is '_' or '>';
 
+    // 앞 글자를 찾아 거슬러 올라가는 줄 수
+    private const Int32 PrevNonSpaceMaxLines = 3;
+
     private static char PrevNonSpace(string[] lines, Int32 line, Int32 col)
     {
-        for (var l = line; l >= 0 && l > line - 3; l--)
+        for (var l = line; l >= 0 && l > line - PrevNonSpaceMaxLines; l--)
         {
             var text = lines[l];
             for (var c = l == line ? col : text.Length - 1; c >= 0; c--)

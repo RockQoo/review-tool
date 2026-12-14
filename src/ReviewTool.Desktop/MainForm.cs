@@ -14,12 +14,16 @@ internal sealed class MainForm : Form
     private readonly string _address;
     private readonly WebView2 _view = new() { Dock = DockStyle.Fill };
 
+    // 처음 여는 창 크기
+    private const Int32 InitialWidth = 1600;
+    private const Int32 InitialHeight = 1000;
+
     public MainForm(string address)
     {
         _address = address;
         // 화면이 열리면 페이지 제목으로 바뀐다
         Text = "review-tool (여는 중)";
-        Size = new Size(1600, 1000);
+        Size = new Size(InitialWidth, InitialHeight);
         StartPosition = FormStartPosition.CenterScreen;
         Controls.Add(_view);
         Load += async (_, _) => await StartAsync();

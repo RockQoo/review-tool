@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using ReviewTool.Core;
+using ReviewTool.Cpp.Lsp;
 
 namespace ReviewTool.Cpp;
 
@@ -8,12 +9,12 @@ namespace ReviewTool.Cpp;
 // 호출 조회가 모두 끝난 뒤에 돈다. 파일을 열면 동적 색인이 호출 기록을 가릴 수 있어서(CLAUDE.md) 순서가 중요하다.
 internal static partial class TypePass
 {
-    public const Int32 MaxTypes = 400;
-
     public sealed record Result(Int32 Collected, Int32 Missing);
 
-    private const Int32 KindClass = 5, KindStruct = 23, KindMethod = 6, KindField = 8, KindConstructor = 9,
-                      KindVariable = 13, KindProperty = 7, KindFunction = 12;
+    private const Int32 KindClass = LspSymbolKind.Class, KindStruct = LspSymbolKind.Struct,
+                        KindMethod = LspSymbolKind.Method, KindField = LspSymbolKind.Field,
+                        KindConstructor = LspSymbolKind.Constructor, KindVariable = LspSymbolKind.Variable,
+                        KindProperty = LspSymbolKind.Property, KindFunction = LspSymbolKind.Function;
 
     public static async Task<Result> CollectAsync(TargetConfig config, TraceGraph graph, ClangdSession session,
                                                   Func<string, bool> filter, Func<string, string[]> readLines,
@@ -27,7 +28,7 @@ internal static partial class TypePass
         var doneClasses = new HashSet<string>(StringComparer.Ordinal);
         var locatedClasses = new List<(string Name, string Path, string Rel, Int32 Line0, string Kind)>();
         var missing = 0;
-        while (pendingClasses.Count > 0 && locatedClasses.Count < MaxTypes)
+        while (pendingClasses.Count > 0 && locatedClasses.Count < TraceGraph.MaxTypes)
         {
             ct.ThrowIfCancellationRequested();
             var name = pendingClasses.Dequeue();
@@ -163,10 +164,13 @@ internal static partial class TypePass
         return null;
     }
 
+    // '{' 나 ';' 를 찾아 보는 줄 수
+    private const Int32 MaxDeclarationLines = 40;
+
     // 전방 선언(class X;)이 아니라 본문이 있는 선언인지: '{' 가 ';' 보다 먼저 나온다
     private static bool IsDefinition(string[] lines, Int32 line0)
     {
-        for (var l = line0; l < lines.Length && l < line0 + 40; l++)
+        for (var l = line0; l < lines.Length && l < line0 + MaxDeclarationLines; l++)
         {
             foreach (var ch in lines[l])
             {
@@ -183,9 +187,12 @@ internal static partial class TypePass
         return false;
     }
 
+    // 클래스 이름 뒤 부모 목록을 찾는 줄 수
+    private const Int32 MaxBaseListLines = 20;
+
     internal static IEnumerable<string> Bases(string[] lines, Int32 line0, string shortName)
     {
-        var text = string.Join('\n', lines.Skip(line0).Take(20));
+        var text = string.Join('\n', lines.Skip(line0).Take(MaxBaseListLines));
         var m = Regex.Match(text, $@"\b(?:class|struct)\s+(?:\w+\s+)*?{Regex.Escape(shortName)}" +
             $@"(?:\s+final)?\s*:(?!:)\s*(?<bases>[^{{;]+)\{{");
         return m.Success ? LinkPass.BaseNames(m.Groups["bases"].Value).Distinct() : [];

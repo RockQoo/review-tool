@@ -11,6 +11,9 @@ namespace ReviewTool.Desktop;
 // 데스크톱 창 실행. 설치 없이 exe 하나로 쓰는 용도(회사 PC 등). 브라우저 대신 WebView2 창 안에 같은 화면을 띄운다.
 internal static class Program
 {
+    // 창을 닫은 뒤 화면 서버가 멈추기를 기다리는 시간
+    private const Int32 StopTimeoutSeconds = 5;
+
     [STAThread]
     private static Int32 Main(string[] args)
     {
@@ -54,16 +57,21 @@ internal static class Program
         }
         finally
         {
-            Task.Run(() => app.StopAsync()).Wait(TimeSpan.FromSeconds(5));
+            Task.Run(() => app.StopAsync()).Wait(TimeSpan.FromSeconds(StopTimeoutSeconds));
         }
         return 0;
     }
 
+    // 자체 확인 요청 하나의 시간 제한
+    private const Int32 SelfTestTimeoutSeconds = 20;
+    // 화면 HTML 이 참조해야 하는 css·js 파일 수의 최소
+    private const Int32 MinReferencedFiles = 3;
+
     // 창 없이 확인: 화면과 정적 파일(단일 exe 에서 풀린 wwwroot·framework 파일)이 오는지. 결과는 표준 출력, 실패하면 1.
     private static async Task<Int32> SelfTestAsync(string address)
     {
-        using var http =
-            new System.Net.Http.HttpClient { BaseAddress = new Uri(address), Timeout = TimeSpan.FromSeconds(20) };
+        using var http = new System.Net.Http.HttpClient { BaseAddress = new Uri(address) };
+        http.Timeout = TimeSpan.FromSeconds(SelfTestTimeoutSeconds);
         var failed = 0;
         var home = await http.GetStringAsync("");
         // 컴포넌트 CSS 묶음(데스크톱도 Web 이름 그대로 제공된다)
@@ -89,7 +97,7 @@ internal static class Program
             failed += isOk ? 0 : 1;
             Console.WriteLine($"{(isOk ? "ok  " : "FAIL")} {(Int32)res.StatusCode} {path} (화면이 참조)");
         }
-        failed += refs.Count >= 3 ? 0 : 1;
+        failed += refs.Count >= MinReferencedFiles ? 0 : 1;
         Console.WriteLine($"root {DataRoot()}");
         return failed == 0 ? 0 : 1;
     }

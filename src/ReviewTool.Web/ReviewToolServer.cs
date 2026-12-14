@@ -7,6 +7,9 @@ namespace ReviewTool.Web;
 // 화면 서버 구성. 명령줄 실행(Program.cs)과 데스크톱 창(ReviewTool.Desktop)이 같이 쓴다.
 public static class ReviewToolServer
 {
+    // 명령줄 화면 서버의 기본 포트(설정 ReviewTool:Port 로 바꾼다)
+    public const Int32 DefaultPort = 5057;
+
     // port 0 이면 빈 포트를 고른다(데스크톱). 주소는 항상 루프백(127.0.0.1)이다. 바꾸는 옵션은 두지 않는다.
     public static WebApplication Build(string[] args, Int32? port = null, string? root = null,
                                        string? contentRoot = null,
@@ -27,7 +30,7 @@ public static class ReviewToolServer
         }
 
         // 소스 코드를 보여 주는 서버라 내 PC(루프백)에서만 접속되게 한다.
-        var listen = port ?? builder.Configuration.GetValue("ReviewTool:Port", 5057);
+        var listen = port ?? builder.Configuration.GetValue("ReviewTool:Port", DefaultPort);
         builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, listen));
         // 게시(publish)하지 않고 dotnet run 으로 쓸 때는 빌드 출력의 정적 파일을 쓴다(게시본에는 목록이 없어 아무것도 안 함).
         builder.WebHost.UseStaticWebAssets();

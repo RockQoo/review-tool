@@ -30,6 +30,9 @@ public static class TrailLocator
     // 화면에 그릴 최대 줄 수(넘으면 잘라서 보인다)
     public const Int32 MaxLines = 400;
 
+    // 같은 이름이 나오는 곳 중 시그니처를 맞춰 보는 수(옛 자리에서 가까운 순)
+    private const Int32 MaxCandidates = 300;
+
     public static TrailBody Locate(TrailNode node, string root, ISourceSpanFinder finder,
                                    Func<string, string[]> readLines)
     {
@@ -66,7 +69,7 @@ public static class TrailLocator
                 candidates.Add((i + 1, col));
             }
         }
-        foreach (var (line, col) in candidates.OrderBy(c => Math.Abs(c.Line - node.NameLine)).Take(300))
+        foreach (var (line, col) in candidates.OrderBy(c => Math.Abs(c.Line - node.NameLine)).Take(MaxCandidates))
         {
             if (Try(node, lines, finder, line, col) is { } found && found.Signature == node.Signature)
             {

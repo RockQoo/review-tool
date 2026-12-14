@@ -35,6 +35,11 @@ public sealed class CppTraceAnalyzer : ITraceAnalyzer
                name.Equals("compile_flags.txt", StringComparison.OrdinalIgnoreCase);
     }
 
+    // 색인이 조용해졌다고 볼 때까지 기다리는 시간
+    private const Int32 IndexQuietSeconds = 8;
+    // 진단에 그대로 남기는 실패 수(넘으면 개수만)
+    private const Int32 MaxFailuresShown = 30;
+
     public async Task<TraceGraph> AnalyzeAsync(TargetConfig config, WorkPaths paths,
                                                IProgress<AnalysisProgress>? progress,
                                                CancellationToken cancellationToken)
@@ -76,7 +81,7 @@ public sealed class CppTraceAnalyzer : ITraceAnalyzer
         var first = entries[0].File;
         await session.OpenAsync(first, cancellationToken);
         progress?.Report(new AnalysisProgress("index", "clangd 색인 중 (처음 한 번은 오래 걸림)"));
-        var isIndexed = await session.WaitForIndexAsync(TimeSpan.FromSeconds(8),
+        var isIndexed = await session.WaitForIndexAsync(TimeSpan.FromSeconds(IndexQuietSeconds),
                                                       TimeSpan.FromSeconds(config.Cpp.IndexTimeoutSeconds),
                                                       cancellationToken);
         await session.CloseAsync(first, cancellationToken);
@@ -174,17 +179,18 @@ public sealed class CppTraceAnalyzer : ITraceAnalyzer
         {
             graph.Diagnostics.Add($"노드 수 제한({config.MaxNodes})에 걸려 일부를 펼치지 않았습니다.");
         }
-        graph.Diagnostics.AddRange(walker.Failures.Take(30));
-        if (walker.Failures.Count > 30)
+        graph.Diagnostics.AddRange(walker.Failures.Take(MaxFailuresShown));
+        if (walker.Failures.Count > MaxFailuresShown)
         {
-            graph.Diagnostics.Add($"... 외 실패 {walker.Failures.Count - 30}건");
+            graph.Diagnostics.Add($"... 외 실패 {walker.Failures.Count - MaxFailuresShown}건");
         }
 
         graph.EntryPoints = graph.EntryPoints.OrderBy(e => e.Group).ThenBy(e => e.Label).ToList();
         graph.DurationMs = stopwatch.ElapsedMilliseconds;
         progress?.Report(
             new AnalysisProgress(
-                "done", $"노드 {graph.Nodes.Count}개, 호출 {graph.Edges.Count}개, {graph.DurationMs / 1000.0:F1}초"));
+                "done", $"노드 {graph.Nodes.Count}개, 호출 {graph.Edges.Count}개, " +
+                        $"{graph.DurationMs / TraceGraph.MillisecondsPerSecond:F1}초"));
         return graph;
     }
 

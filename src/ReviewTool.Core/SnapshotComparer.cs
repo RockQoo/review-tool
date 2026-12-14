@@ -101,7 +101,7 @@ public static class SnapshotComparer
         var displayNames = Display(beforeFunctions.Values.Concat(afterFunctions.Values));
         string Show(string key) =>
             displayNames.TryGetValue(key, out var d) ? d
-            : key.StartsWith("ext:", StringComparison.Ordinal) ? key[4..] : key;
+            : key.StartsWith("ext:", StringComparison.Ordinal) ? key["ext:".Length..] : key;
         List<(string, string)> Readable(IEnumerable<(string From, string To)> calls) =>
             calls.Select(c => (Show(c.From), Show(c.To))).OrderBy(c => c.Item1).ThenBy(c => c.Item2).ToList();
 

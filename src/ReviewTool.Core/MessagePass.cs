@@ -107,6 +107,9 @@ public static partial class MessagePass
         return sites;
     }
 
+    // 보내는 문장을 ';' 까지 이어 붙일 때 보는 줄 수
+    private const Int32 MaxStatementLines = 8;
+
     private static void ScanBody(Compiled c, TraceNode node, List<(Int32 Line, string Text)> bodyLines,
                                  List<MessageSite> sites)
     {
@@ -143,7 +146,7 @@ public static partial class MessagePass
             }
             // 문장 끝(;)까지 최대 8줄 이어 붙인다: SendPacket(\n PacketId::X, ...)
             var statement = text[send.Index..];
-            for (var j = i + 1; !statement.Contains(';') && j < codeLines.Count && j <= i + 8; j++)
+            for (var j = i + 1; !statement.Contains(';') && j < codeLines.Count && j <= i + MaxStatementLines; j++)
             {
                 statement += " " + codeLines[j];
             }

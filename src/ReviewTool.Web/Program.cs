@@ -4,7 +4,7 @@ using ReviewTool.Web;
 var app = ReviewToolServer.Build(args);
 if (app.Logger.IsEnabled(LogLevel.Information))
 {
-    app.Logger.LogInformation("review-tool: {Url}",
-                              "http://127.0.0.1:" + app.Configuration.GetValue("ReviewTool:Port", 5057));
+    app.Logger.LogInformation("review-tool: {Url}", "http://127.0.0.1:" +
+                              app.Configuration.GetValue("ReviewTool:Port", ReviewToolServer.DefaultPort));
 }
 app.Run();

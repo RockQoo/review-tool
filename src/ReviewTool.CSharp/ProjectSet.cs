@@ -34,6 +34,9 @@ internal sealed class ProjectSet
 
     public bool ContainsTree(SyntaxTree tree) => _treeOwners.ContainsKey(tree);
 
+    // 프로젝트 참조를 따라가는 깊이 상한
+    private const Int32 MaxReferenceDepth = 32;
+
     public static ProjectSet Build(string root, IReadOnlyList<string> sourceFiles, IEnumerable<string> projectFiles,
                                    CancellationToken ct)
     {
@@ -70,7 +73,7 @@ internal sealed class ProjectSet
             }
             compilations[dir] = null;
             var refs = new List<MetadataReference>(references);
-            if (depth < 32 && projects.TryGetValue(dir, out var csprojs))
+            if (depth < MaxReferenceDepth && projects.TryGetValue(dir, out var csprojs))
             {
                 foreach (var dep in csprojs.SelectMany(ProjectReferences).Select(Path.GetDirectoryName).OfType<string>()
                              .Distinct(StringComparer.OrdinalIgnoreCase)

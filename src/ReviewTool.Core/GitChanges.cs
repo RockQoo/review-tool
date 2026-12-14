@@ -63,12 +63,12 @@ public static partial class GitChanges
             var line = raw.TrimEnd('\r');
             if (line.StartsWith("--- ", StringComparison.Ordinal))
             {
-                oldFile = PathOf(line[4..]);
+                oldFile = PathOf(line["--- ".Length..]);
             }
             else if (line.StartsWith("+++ ", StringComparison.Ordinal))
             {
                 // 지운 파일은 +++ /dev/null
-                file = PathOf(line[4..]) ?? oldFile;
+                file = PathOf(line["+++ ".Length..]) ?? oldFile;
             }
             else if (file is not null && HunkHeader().Match(line) is { Success: true } m)
             {
@@ -137,6 +137,9 @@ public static partial class GitChanges
     [GeneratedRegex(@"^@@ -\d+(?:,\d+)? \+(?<start>\d+)(?:,(?<count>\d+))? @@")]
     private static partial Regex HunkHeader();
 
+    // git 명령 하나를 기다리는 최대 시간
+    private const Int32 GitTimeoutMs = 30_000;
+
     private static (Int32, string, string) RunGit(string root, string[] args)
     {
         var psi = new ProcessStartInfo("git")
@@ -163,7 +166,7 @@ public static partial class GitChanges
             using var p = Process.Start(psi)!;
             var stdout = p.StandardOutput.ReadToEndAsync();
             var stderr = p.StandardError.ReadToEndAsync();
-            if (!p.WaitForExit(30_000))
+            if (!p.WaitForExit(GitTimeoutMs))
             {
                 try { p.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
                 return (-1, "", "git 이 30초 안에 끝나지 않았습니다");

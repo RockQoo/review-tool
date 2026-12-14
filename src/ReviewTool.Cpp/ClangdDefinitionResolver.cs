@@ -179,6 +179,11 @@ public sealed class ClangdDefinitionResolver(TargetConfig config, WorkPaths path
                                     : "clangd 가 이 자리의 정의를 주지 않아 이름으로 찾았습니다.");
     }
 
+    // 색인을 기다리는 조용한 시간, 설정값(cpp.indexTimeoutSeconds)을 묶는 범위
+    private const Int32 IndexQuietSeconds = 3;
+    private const Int32 MinIndexTimeoutSeconds = 10;
+    private const Int32 MaxIndexTimeoutSeconds = 120;
+
     private async Task<ClangdSession> StartAsync(string firstFile, CancellationToken ct)
     {
         var dbDir = paths.CompileDbDirectory;
@@ -193,9 +198,10 @@ public sealed class ClangdDefinitionResolver(TargetConfig config, WorkPaths path
         {
             // 다른 파일의 정의는 색인으로 찾는다. 분석 때 만든 캐시를 읽는 동안 기다린다(캐시가 최신이면 금방 끝남).
             await OpenAsync(session, firstFile, ct);
-            await session.WaitForIndexAsync(TimeSpan.FromSeconds(3),
-                                            TimeSpan.FromSeconds(Math.Clamp(config.Cpp.IndexTimeoutSeconds, 10, 120)),
-                                            ct);
+            var indexTimeoutSeconds = Math.Clamp(config.Cpp.IndexTimeoutSeconds, MinIndexTimeoutSeconds,
+                                                 MaxIndexTimeoutSeconds);
+            await session.WaitForIndexAsync(TimeSpan.FromSeconds(IndexQuietSeconds),
+                                            TimeSpan.FromSeconds(indexTimeoutSeconds), ct);
         }
         catch
         {
@@ -330,12 +336,13 @@ public sealed class ClangdDefinitionResolver(TargetConfig config, WorkPaths path
             var container = s["containerName"]?.GetValue<string>() ?? "";
             var kind = s["kind"]?.GetValue<Int32>() switch
             {
-                5 or 10 or 11 or 23 or 26 => DefinitionKind.Type,
-                6 => DefinitionKind.Method,
-                9 => DefinitionKind.Constructor,
-                7 or 8 or 22 => DefinitionKind.Field,
-                12 => DefinitionKind.Function,
-                13 or 14 => DefinitionKind.Variable,
+                LspSymbolKind.Class or LspSymbolKind.Enum or LspSymbolKind.Interface or LspSymbolKind.Struct
+                    or LspSymbolKind.TypeParameter => DefinitionKind.Type,
+                LspSymbolKind.Method => DefinitionKind.Method,
+                LspSymbolKind.Constructor => DefinitionKind.Constructor,
+                LspSymbolKind.Property or LspSymbolKind.Field or LspSymbolKind.EnumMember => DefinitionKind.Field,
+                LspSymbolKind.Function => DefinitionKind.Function,
+                LspSymbolKind.Variable or LspSymbolKind.Constant => DefinitionKind.Variable,
                 _ => DefinitionKind.Other,
             };
             return (container.Length > 0 ? $"{container}::{token}" : token, kind);

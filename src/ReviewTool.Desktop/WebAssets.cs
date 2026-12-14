@@ -12,6 +12,9 @@ internal static class WebAssets
 {
     public sealed record Location(string ContentRoot, string? Manifest);
 
+    // 풀어 둘 폴더 이름에 쓰는 SHA-256 16진수 앞자리 수
+    private const Int32 HashFolderLength = 16;
+
     public static Location Prepare()
     {
         using var zip = Assembly.GetExecutingAssembly().GetManifestResourceStream("webassets.zip");
@@ -19,7 +22,7 @@ internal static class WebAssets
         {
             return new Location(AppContext.BaseDirectory, null);
         }
-        var hash = Convert.ToHexString(SHA256.HashData(zip))[..16].ToLowerInvariant();
+        var hash = Convert.ToHexString(SHA256.HashData(zip))[..HashFolderLength].ToLowerInvariant();
         zip.Position = 0;
         var root =
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "review-tool",

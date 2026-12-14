@@ -347,12 +347,15 @@ internal sealed class RoslynWalker(TargetConfig config, TraceGraph graph, Projec
 
     // ---- 클래스 선언(클래스 다이어그램) ----
 
+    // 클래스 하나에 모으는 멤버 수
+    private const Int32 MaxMembersPerType = 80;
+
     public List<TypeInfo> CollectTypes()
     {
         var types = _symbols.Values.Select(s => s.ContainingType).Concat(_implTypes).OfType<INamedTypeSymbol>()
             .Distinct(SymbolEqualityComparer.Default).Cast<INamedTypeSymbol>().ToList();
         var typeInfos = new List<TypeInfo>();
-        foreach (var t in types.Take(400))
+        foreach (var t in types.Take(TraceGraph.MaxTypes))
         {
             var loc = t.Locations.FirstOrDefault(l => l.IsInSource);
             if (loc?.SourceTree is null || !IsInScope(loc.SourceTree))
@@ -375,7 +378,7 @@ internal sealed class RoslynWalker(TargetConfig config, TraceGraph graph, Projec
                 Line = loc.GetLineSpan().StartLinePosition.Line + 1,
                 Bases = bases,
                 Members = t.GetMembers().Where(m => !m.IsImplicitlyDeclared).Select(Member).OfType<TypeMember>()
-                              .Take(80).ToList(),
+                              .Take(MaxMembersPerType).ToList(),
             });
         }
         return typeInfos;

@@ -13,6 +13,10 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
 
     private sealed record Tool(string Name, string Description, JsonObject Schema, Func<JsonObject, string> Run);
 
+    // get_flow 의 depth 기본값과 최대값
+    private const Int32 DefaultFlowDepth = 4;
+    private const Int32 MaxFlowDepth = 12;
+
     private IReadOnlyList<Tool> Tools => _tools ??=
     [
         new("list_targets", "분석 대상 목록과 각 대상의 분석 시각·규모·신선도(분석 뒤 코드가 바뀌었는지).",
@@ -27,7 +31,8 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
         new("get_flow", "함수(보통 진입점)에서 시작하는 호출 트리. 추정 연결·멈춘 이유·구현 후보를 표시한다.",
             Schema(("target", "string", "대상 이름", true), ("function", "string", "함수 id 또는 이름", true),
                    ("depth", "integer", "펼칠 깊이(기본 4, 최대 12)", false)),
-            args => Flow(Target(args), Req(args, "function"), Math.Clamp(Int(args, "depth") ?? 4, 1, 12))),
+            args => Flow(Target(args), Req(args, "function"),
+                         Math.Clamp(Int(args, "depth") ?? DefaultFlowDepth, 1, MaxFlowDepth))),
         new("get_source", "함수 하나의 코드(줄 번호, 줄마다 부르는 함수 표시)와 이 함수를 부르는 곳.",
             Schema(("target", "string", "대상 이름", true), ("function", "string", "함수 id 또는 이름", true)),
             args => Source(Target(args), Req(args, "function"))),
@@ -97,6 +102,9 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
 
     // ---- 도구 ----
 
+    // 대상마다 보이는 "못 본 것" 수
+    private const Int32 MaxDiagnosticsShown = 3;
+
     private string ListTargets()
     {
         var sb = new StringBuilder();
@@ -149,12 +157,15 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
             if (g.Diagnostics.Count > 0)
             {
                 sb.Append("- 못 본 것 ").Append(g.Diagnostics.Count).Append("개: ")
-                    .Append(string.Join(" / ", g.Diagnostics.Take(3))).Append('\n');
+                    .Append(string.Join(" / ", g.Diagnostics.Take(MaxDiagnosticsShown))).Append('\n');
             }
             sb.Append('\n');
         }
         return sb.ToString();
     }
+
+    // 바뀐 파일 이름을 보이는 수
+    private const Int32 MaxChangedFilesShown = 5;
 
     private static string FreshnessText(TargetConfig config, TraceGraph g)
     {
@@ -171,7 +182,7 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
             {
                 FreshnessState.Fresh => "최신",
                 FreshnessState.Stale => $"바뀜 {r.Count}개 — 결과의 코드·줄 번호가 지금과 다를 수 있음 " +
-                    $"({string.Join(", ", r.ChangedFiles.Concat(r.AddedFiles).Take(5))})",
+                    $"({string.Join(", ", r.ChangedFiles.Concat(r.AddedFiles).Take(MaxChangedFilesShown))})",
                 _ => "확인 불가: " + r.Reason,
             };
         }
@@ -219,10 +230,13 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
             $"{(entries.Contains(n.Id) ? "  [진입점]" : "")}  id={n.Id}"));
     }
 
+    // get_flow 호출 트리 최대 줄 수
+    private const Int32 MaxFlowLines = 400;
+
     private static string Flow((TraceGraph G, TraceIndex I) t, string function, Int32 depth)
     {
         var node = Resolve(t.G, function);
-        return TraceQueries.CallTreeText(t.G, t.I, node.Id, depth, maxLines: 400) +
+        return TraceQueries.CallTreeText(t.G, t.I, node.Id, depth, maxLines: MaxFlowLines) +
                "\n표시: [추정 연결] 정적 호출이 아닌 등록 관계 · [멈춤] 더 펼치지 않은 이유 · (위에서 펼침) 이미 나온 함수\n";
     }
 
@@ -337,6 +351,9 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
         return FlowSummary.ToText(t.G, result, EntryTitle(t.G, n) + (tag is null ? "" : $" [{tag}]"));
     }
 
+    // 클래스 사이 호출을 보이는 수(많은 순)
+    private const Int32 MaxClassLinksShown = 100;
+
     private static string MapText((TraceGraph G, TraceIndex I) t)
     {
         var map = SystemMap.Build(t.G, t.I);
@@ -358,7 +375,8 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
             sb.Append("- ").Append(l.From).Append(" → ").Append(l.To).Append(": ").Append(string.Join(", ", l.Keys))
                 .Append('\n');
         }
-        var calls = map.Links.Where(l => l.Kind != "packet").OrderByDescending(l => l.Count).Take(100).ToList();
+        var calls = map.Links.Where(l => l.Kind != "packet").OrderByDescending(l => l.Count).Take(MaxClassLinksShown)
+            .ToList();
         sb.Append("\n## 클래스 사이 호출 (많은 순, 최대 100)\n");
         foreach (var l in calls)
         {
@@ -367,6 +385,9 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
         }
         return sb.ToString();
     }
+
+    // 이름 일부로 찾은 클래스 후보 수
+    private const Int32 MaxClassMatches = 20;
 
     private static string ClassText((TraceGraph G, TraceIndex I) t, string name)
     {
@@ -379,7 +400,8 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
         if (matchedTypes.Count == 0)
         {
             matchedTypes = t.G.Types.Where(x => x.Name.EndsWith("::" + q, StringComparison.Ordinal) ||
-                                         x.Name.Contains(q, StringComparison.OrdinalIgnoreCase)).Take(20).ToList();
+                                         x.Name.Contains(q, StringComparison.OrdinalIgnoreCase))
+                .Take(MaxClassMatches).ToList();
         }
         if (matchedTypes.Count != 1)
         {
@@ -436,6 +458,9 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
         return Checks.ToText(t.G, report, title);
     }
 
+    // 비교 결과 구역마다 보이는 항목 수
+    private const Int32 MaxSectionItems = 100;
+
     private string Compare((TraceGraph G, TraceIndex I) t, string baseline)
     {
         var config = LoadConfig(t.G.TargetName);
@@ -464,13 +489,13 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
                 return;
             }
             sb.Append("\n## ").Append(title).Append(' ').Append(listedItems.Count).Append('\n');
-            foreach (var i in listedItems.Take(100))
+            foreach (var i in listedItems.Take(MaxSectionItems))
             {
                 sb.Append("- ").Append(i).Append('\n');
             }
-            if (listedItems.Count > 100)
+            if (listedItems.Count > MaxSectionItems)
             {
-                sb.Append("- … ").Append(listedItems.Count - 100).Append("개 더\n");
+                sb.Append("- … ").Append(listedItems.Count - MaxSectionItems).Append("개 더\n");
             }
         }
         static string F(SnapshotComparer.FunctionRef f) => $"{f.Name} ({f.File}:{f.Line})";

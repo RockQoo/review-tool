@@ -15,6 +15,13 @@ public static class CodeColor
 
     private enum State { Normal, BlockComment, RawString, VerbatimString }
 
+    // C# 원시 문자열 따옴표(""") 길이
+    private const Int32 RawQuoteLength = 3;
+
+    // 축자 문자열 여는 표시 길이: @" 와 $@"·@$"
+    private const Int32 VerbatimOpenLength = 2;
+    private const Int32 InterpolatedVerbatimOpenLength = 3;
+
     public static List<List<Token>> Lines(IReadOnlyList<string> lines, string language)
     {
         var isCSharp = language.Equals("csharp", StringComparison.OrdinalIgnoreCase);
@@ -137,7 +144,7 @@ public static class CodeColor
                 else if (isCSharp && rest.StartsWith("\"\"\""))
                 {
                     // C# 원시 문자열 """ ... """ (따옴표 수는 3개만 본다)
-                    var end = line.IndexOf("\"\"\"", i + 3, StringComparison.Ordinal);
+                    var end = line.IndexOf("\"\"\"", i + RawQuoteLength, StringComparison.Ordinal);
                     if (end < 0)
                     {
                         Add(line[i..], Kind.String);
@@ -147,14 +154,14 @@ public static class CodeColor
                     }
                     else
                     {
-                        Add(line[i..(end + 3)], Kind.String);
-                        i = end + 3;
+                        Add(line[i..(end + RawQuoteLength)], Kind.String);
+                        i = end + RawQuoteLength;
                     }
                 }
                 else if (isCSharp && (rest.StartsWith("@\"") || rest.StartsWith("$@\"") || rest.StartsWith("@$\"")))
                 {
                     // C# 축자 문자열 @"..."(여러 줄 가능, "" 는 따옴표 하나)
-                    var open = rest.StartsWith("@\"") ? 2 : 3;
+                    var open = rest.StartsWith("@\"") ? VerbatimOpenLength : InterpolatedVerbatimOpenLength;
                     var end = VerbatimEnd(line, i + open);
                     if (end < 0)
                     {
@@ -221,6 +228,9 @@ public static class CodeColor
     private static bool IsIdentStart(char c) => char.IsLetter(c) || c == '_';
     private static bool IsIdent(char c) => char.IsLetterOrDigit(c) || c == '_';
 
+    // C++ 원시 문자열 구분자 최대 길이(표준: 16자)
+    private const Int32 MaxRawDelimiterLength = 16;
+
     // C++ 원시 문자열 시작이면 (여는 부분 길이, 닫는 글자)
     private static (Int32 OpenLength, string Close)? RawStart(string line, Int32 i)
     {
@@ -235,7 +245,7 @@ public static class CodeColor
                 }
                 var delimStart = p + prefix.Length;
                 var paren = line.IndexOf('(', delimStart);
-                if (paren < 0 || paren - delimStart > 16)
+                if (paren < 0 || paren - delimStart > MaxRawDelimiterLength)
                 {
                     return null;
                 }

@@ -117,9 +117,12 @@ public static class TraceQueries
         _ => "정적 호출이 아니라 추정으로 이은 것",
     };
 
+    private const Int32 DefaultFindLimit = 20;
+
     // id 그대로, 이름 정확히, "::이름" 으로 끝남, 이름 일부(대소문자 무시) 순으로 찾는다.
     // 정확히 하나로 정해지면 그 하나, 아니면 후보들.
-    public static IReadOnlyList<TraceNode> FindFunctions(TraceGraph graph, string query, Int32 limit = 20)
+    public static IReadOnlyList<TraceNode> FindFunctions(TraceGraph graph, string query,
+                                                         Int32 limit = DefaultFindLimit)
     {
         query = query.Trim();
         if (query.Length == 0)
@@ -182,9 +185,12 @@ public static class TraceQueries
         return null;
     }
 
+    private const Int32 DefaultTreeDepth = 4;
+    private const Int32 DefaultTreeLines = 300;
+
     // 들여쓴 호출 트리 텍스트. 이미 위에서 펼친 함수는 다시 펼치지 않는다(재귀·공유 호출).
-    public static string CallTreeText(TraceGraph graph, TraceIndex index, string rootId, Int32 maxDepth = 4,
-                                      Int32 maxLines = 300)
+    public static string CallTreeText(TraceGraph graph, TraceIndex index, string rootId,
+                                      Int32 maxDepth = DefaultTreeDepth, Int32 maxLines = DefaultTreeLines)
     {
         var sb = new StringBuilder();
         // 자식을 실제로 펼친 깊이

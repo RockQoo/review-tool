@@ -19,8 +19,11 @@ public static class FlowSummary
         "같은 함수는 처음 만난 곳에서 한 번만 펼칩니다. 함수 주소만 넘긴 곳(핸들러 등록)은 따라가지 않습니다.",
     ];
 
-    public static Result Build(TraceGraph graph, TraceIndex index, string rootId, Int32 maxDepth = 10,
-                               Int32 limit = 400)
+    private const Int32 DefaultMaxDepth = 10;
+    private const Int32 DefaultLimit = 400;
+
+    public static Result Build(TraceGraph graph, TraceIndex index, string rootId, Int32 maxDepth = DefaultMaxDepth,
+                               Int32 limit = DefaultLimit)
     {
         var items = new List<Item>();
         var expandedIds = new HashSet<string>();

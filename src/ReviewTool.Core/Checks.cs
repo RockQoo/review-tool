@@ -118,6 +118,9 @@ public static class Checks
 
     public const Int32 MaxFindingsPerRule = 200;
 
+    // 지적 하나에 붙이는 근거 수
+    private const Int32 MaxEvidenceItems = 10;
+
     public sealed record Evidence(SourceRef Site, string Text, string Note);
 
     // Path: 가장 가까운 진입점 → … → 문제 함수(찾지 못하면 그 함수 하나). 화면은 이것을 코드 스택으로 연다.
@@ -221,6 +224,9 @@ public static class Checks
 
     private sealed class RuleError(string message) : Exception(message);
 
+    // 정규식 한 번 맞추기의 시간 제한(사용자가 쓴 규칙이 폭주하지 않게)
+    private const Int32 RegexTimeoutMs = 200;
+
     private static Regex Re(CheckRule rule, string field, string pattern, bool isRequired = true)
     {
         if (string.IsNullOrWhiteSpace(pattern))
@@ -229,7 +235,7 @@ public static class Checks
         }
         try
         {
-            return new Regex(pattern, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200));
+            return new Regex(pattern, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(RegexTimeoutMs));
         }
         catch (ArgumentException ex)
         {
@@ -321,6 +327,9 @@ public static class Checks
             return _reachingEntries[nodeId] = entryIds;
         }
 
+        // 진입점까지 거슬러 올라가는 경로 길이 상한
+        private const Int32 MaxPathLength = 64;
+
         // 모든 진입점에서 한꺼번에 너비 우선: 어느 함수든 가장 가까운 진입점에서의 경로 하나
         public List<string> PathTo(string nodeId)
         {
@@ -348,7 +357,8 @@ public static class Checks
                 }
             }
             var pathIds = new List<string>();
-            for (var cur = nodeId; cur.Length > 0 && pathIds.Count < 64; cur = _parents.GetValueOrDefault(cur) ?? "")
+            for (var cur = nodeId; cur.Length > 0 && pathIds.Count < MaxPathLength;
+                 cur = _parents.GetValueOrDefault(cur) ?? "")
             {
                 pathIds.Add(cur);
             }
@@ -495,7 +505,8 @@ public static class Checks
                 findings.Add(new Finding(rule.Name, rule.Kind, certainty, why,
                     $"{TraceQueries.ShortName(node.Name)}: 잠근 범위 안에서 {evidenceItems.Count}곳",
                     $"{openRef.Line}줄({LineText(node, openRef.Line)})부터 {to}줄까지 잠근 채로 부릅니다.",
-                    node.Id, openRef, evidenceItems.Take(10).ToList(), [.. c.PathTo(node.Id), .. deepestPathIds]));
+                    node.Id, openRef, evidenceItems.Take(MaxEvidenceItems).ToList(),
+                    [.. c.PathTo(node.Id), .. deepestPathIds]));
             }
         }
         return (findings, $"잠그는 곳 {scopes}개를 봄");
@@ -548,6 +559,9 @@ public static class Checks
         return ((lines.Length - 1, Int32.MaxValue), false);
     }
 
+    // 여는 곳부터 범위 종류를 정할 때 보는 줄 수
+    private const Int32 ClassifyMaxLines = 4;
+
     // 괄호가 닫혀(깊이 0 이하) 끝난 바로 뒤의 첫 글자로 정한다: '{' 면 블록, ';' 면 둘러싼 블록, 그 밖(이름)이면 문장 하나.
     // 그 전에 ';' 를 만나면 둘러싼 블록. scoped_lock l{m}; 의 '{' 는 괄호가 닫히기 전이라 초기화로 지나간다.
     private static LockScope Classify(string[] lines, Int32 start, Int32 column)
@@ -559,7 +573,7 @@ public static class Checks
         }
         var paren = 0;
         var isClosed = false;
-        for (var i = start; i < lines.Length && i < start + 4; i++)
+        for (var i = start; i < lines.Length && i < start + ClassifyMaxLines; i++)
         {
             for (var k = i == start ? column : 0; k < lines[i].Length; k++)
             {
@@ -589,18 +603,20 @@ public static class Checks
         return LockScope.Enclosing;
     }
 
+    private const Int32 StatementMaxLines = 8;
+
     // 여는 곳 뒤 문장 끝 ';' 까지(최대 8줄)
     private static ((Int32 Line, Int32 Column) End, bool Reached) StatementEnd(string[] lines, Int32 start,
         Int32 column)
     {
-        for (var i = start; i < lines.Length && i < start + 8; i++)
+        for (var i = start; i < lines.Length && i < start + StatementMaxLines; i++)
         {
             if (lines[i].IndexOf(';', i == start ? column : 0) is var k && k >= 0)
             {
                 return ((i, k + 1), true);
             }
         }
-        return ((Math.Min(lines.Length - 1, start + 7), Int32.MaxValue), false);
+        return ((Math.Min(lines.Length - 1, start + StatementMaxLines - 1), Int32.MaxValue), false);
     }
 
     // id 아래 depth 단계 안에서 처음 만나는 bad 함수까지의 경로(id 제외)
@@ -642,6 +658,11 @@ public static class Checks
 
     // ---- 안에서만 ----
 
+    // 진입점 하나에서 너비 우선으로 모으는 노드 수 상한
+    private const Int32 MaxReachNodes = 20000;
+    // 지적 하나에 붙이는 경로 근거 수
+    private const Int32 MaxPathEvidenceItems = 8;
+
     private static (List<Finding>, string) RunRequireWithin(CheckRule rule, Context c)
     {
         var subject = Re(rule, "subject", rule.Subject);
@@ -671,7 +692,7 @@ public static class Checks
             var parents = new Dictionary<string, (string From, bool Guess)> { [entry.NodeId] = ("", false) };
             var pendingIds = new Queue<string>();
             pendingIds.Enqueue(entry.NodeId);
-            while (pendingIds.Count > 0 && parents.Count < 20000)
+            while (pendingIds.Count > 0 && parents.Count < MaxReachNodes)
             {
                 var u = pendingIds.Dequeue();
                 foreach (var e in c.Index.ChildrenOf(u))
@@ -712,7 +733,7 @@ public static class Checks
             var line = c.Index.CallLines(caller.Id, id).DefaultIfEmpty(caller.StartLine).First();
             var site = new SourceRef { File = caller.File, Line = line };
             var certainty = best.Guess ? Certainty.Low : Certainty.High;
-            var evidenceItems = nodeHits.OrderBy(h => h.Path.Count).Take(8).Select(h =>
+            var evidenceItems = nodeHits.OrderBy(h => h.Path.Count).Take(MaxPathEvidenceItems).Select(h =>
             {
                 var last = g.Nodes[h.Path[^2]];
                 var l = c.Index.CallLines(last.Id, id).DefaultIfEmpty(last.StartLine).First();
@@ -737,6 +758,10 @@ public static class Checks
     private sealed record Step(string CalleeId, string CallerId, Int32 Line, Int32 Column, List<string> PathIds,
                                bool IsGuess);
 
+    // 걸음 목록을 만들 때 경로 깊이와 걸음 수 상한
+    private const Int32 MaxStepDepth = 12;
+    private const Int32 MaxSteps = 2000;
+
     // 진입점에서 소스 순서대로 깊이 우선(흐름 요약과 같은 걸음)
     private static List<Step> Steps(Context c, string rootId)
     {
@@ -745,7 +770,7 @@ public static class Checks
         void Walk(List<string> pathIds, bool isGuess)
         {
             var id = pathIds[^1];
-            if (!expandedIds.Add(id) || pathIds.Count > 12 || steps.Count > 2000)
+            if (!expandedIds.Add(id) || pathIds.Count > MaxStepDepth || steps.Count > MaxSteps)
             {
                 return;
             }
@@ -844,7 +869,7 @@ public static class Checks
         {
             var from = g.Nodes[callerEdges.Key];
             var isGuess = callerEdges.All(TraceQueries.IsGuess);
-            var evidenceItems = callerEdges.Take(10).Select(e =>
+            var evidenceItems = callerEdges.Take(MaxEvidenceItems).Select(e =>
             {
                 var site = e.CallSites.FirstOrDefault() ?? new SourceRef { File = from.File, Line = from.StartLine };
                 var to = g.Nodes[e.To];
@@ -889,7 +914,7 @@ public static class Checks
                 findings.Add(new Finding(rule.Name, rule.Kind, isSure ? Certainty.High : Certainty.Medium,
                     isSure ? "#include 줄입니다." : "#include 줄입니다. 같은 이름 파일이 여럿이라 가장 가까운 폴더의 것으로 봤습니다.",
                     $"{file}: 콘텐츠 헤더 {evidenceItems.Count}개 포함", $"{file} 이(가) to 쪽 파일을 #include 합니다.",
-                    "", evidenceItems[0].Site, evidenceItems.Take(10).ToList(), []));
+                    "", evidenceItems[0].Site, evidenceItems.Take(MaxEvidenceItems).ToList(), []));
             }
         }
         return (findings,

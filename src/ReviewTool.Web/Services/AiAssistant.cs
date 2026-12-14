@@ -88,6 +88,9 @@ public sealed class AiAssistant(ILogger<AiAssistant> logger)
         }
     }
 
+    // 오류 안내에 남기는 표준 오류 끝 줄 수
+    private const Int32 MaxStderrLines = 20;
+
     private static async Task PumpAsync(Process process, string prompt, Provider provider,
                                         ChannelWriter<AiEvent> writer,
                                  Queue<string> stderrLines, CancellationToken ct)
@@ -102,7 +105,7 @@ public sealed class AiAssistant(ILogger<AiAssistant> logger)
                 lock (stderrLines)
                 {
                     stderrLines.Enqueue(line);
-                    if (stderrLines.Count > 20)
+                    if (stderrLines.Count > MaxStderrLines)
                     {
                         stderrLines.Dequeue();
                     }

@@ -177,7 +177,8 @@ public sealed class CSharpTraceAnalyzer : ITraceAnalyzer
         graph.DurationMs = stopwatch.ElapsedMilliseconds;
         progress?.Report(
             new AnalysisProgress(
-                "done", $"노드 {graph.Nodes.Count}개, 호출 {graph.Edges.Count}개, {graph.DurationMs / 1000.0:F1}초"));
+                "done", $"노드 {graph.Nodes.Count}개, 호출 {graph.Edges.Count}개, " +
+                        $"{graph.DurationMs / TraceGraph.MillisecondsPerSecond:F1}초"));
         return graph;
     }
 

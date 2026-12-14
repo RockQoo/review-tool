@@ -6,16 +6,29 @@ using ReviewTool.Cpp;
 //   review-tool probe <targets/이름.json> <상대경로> <줄(1부터)> <열(0부터)> [workspace 심볼 질의]
 internal static class Probe
 {
+    // 명령줄 인자 위치(위 사용법 순서)
+    private const Int32 FileArgIndex = 2;
+    private const Int32 LineArgIndex = 3;
+    private const Int32 ColumnArgIndex = 4;
+    private const Int32 SymbolQueryArgIndex = 5;
+    // 색인을 기다리는 조용한 시간과 최대 시간
+    private const Int32 IndexQuietSeconds = 5;
+    private const Int32 IndexTimeoutMinutes = 5;
+    // 출력에 보이는 clangd 표준 오류 줄 수와 심볼 수
+    private const Int32 MaxStderrLinesShown = 10;
+    private const Int32 MaxSymbolsShown = 10;
+
     public static async Task<Int32> RunAsync(TargetConfig config, WorkPaths paths, string[] args)
     {
-        var file = Path.Combine(config.Root, args[2]);
-        var line = Int32.Parse(args[3], CultureInfo.InvariantCulture) - 1;
-        var col = Int32.Parse(args[4], CultureInfo.InvariantCulture);
+        var file = Path.Combine(config.Root, args[FileArgIndex]);
+        var line = Int32.Parse(args[LineArgIndex], CultureInfo.InvariantCulture) - 1;
+        var col = Int32.Parse(args[ColumnArgIndex], CultureInfo.InvariantCulture);
         await using var session = await ClangdSession.StartAsync(ClangdSession.FindClangd(config.Cpp.Clangd),
                                                                  config.Root,
                                                                  paths.CompileDbDirectory, CancellationToken.None);
         await session.OpenAsync(file, CancellationToken.None);
-        await session.WaitForIndexAsync(TimeSpan.FromSeconds(5), TimeSpan.FromMinutes(5), CancellationToken.None);
+        await session.WaitForIndexAsync(TimeSpan.FromSeconds(IndexQuietSeconds),
+                                        TimeSpan.FromMinutes(IndexTimeoutMinutes), CancellationToken.None);
         var definition = await session.RawRequestAsync("textDocument/definition", new System.Text.Json.Nodes.JsonObject
         {
             ["textDocument"] = new System.Text.Json.Nodes.JsonObject { ["uri"] = PathUri.ToUri(file) },
@@ -24,7 +37,7 @@ internal static class Probe
         Console.WriteLine("definition: " + definition?.ToJsonString());
         lock (session.StderrTailLines)
         {
-            foreach (var l in session.StderrTailLines.TakeLast(10))
+            foreach (var l in session.StderrTailLines.TakeLast(MaxStderrLinesShown))
             {
                 Console.Error.WriteLine("clangd: " + l);
             }
@@ -40,11 +53,11 @@ internal static class Probe
                 Console.WriteLine("  " + c?["to"]?.ToJsonString());
             }
         }
-        if (args.Length > 5)
+        if (args.Length > SymbolQueryArgIndex)
         {
-            var symbols = await session.WorkspaceSymbolAsync(args[5], CancellationToken.None);
+            var symbols = await session.WorkspaceSymbolAsync(args[SymbolQueryArgIndex], CancellationToken.None);
             Console.WriteLine($"symbols ({symbols.Count}):");
-            foreach (var s in symbols.Take(10))
+            foreach (var s in symbols.Take(MaxSymbolsShown))
             {
                 Console.WriteLine("  " + s?.ToJsonString());
             }

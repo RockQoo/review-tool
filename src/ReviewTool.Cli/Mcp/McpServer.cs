@@ -30,6 +30,12 @@ public sealed class McpServer(McpTools tools, TextReader input, TextWriter outpu
         }
     }
 
+    // JSON-RPC 2.0 표준 오류 코드
+    private const Int32 ParseErrorCode = -32700;
+    private const Int32 InvalidRequestCode = -32600;
+    private const Int32 MethodNotFoundCode = -32601;
+    private const Int32 InvalidParamsCode = -32602;
+
     // 응답이 필요 없는 알림이면 null.
     public JsonObject? Handle(string line)
     {
@@ -40,11 +46,11 @@ public sealed class McpServer(McpTools tools, TextReader input, TextWriter outpu
         }
         catch (JsonException)
         {
-            return Error(null, -32700, "JSON 이 아닙니다");
+            return Error(null, ParseErrorCode, "JSON 이 아닙니다");
         }
         if (msg is null)
         {
-            return Error(null, -32600, "요청 형식이 아닙니다");
+            return Error(null, InvalidRequestCode, "요청 형식이 아닙니다");
         }
         // 구분: method 가 있으면 요청(id 있음) 또는 알림(id 없음), method 없이 result/error 가 있으면 응답.
         var hasId = msg.ContainsKey("id");
@@ -54,11 +60,11 @@ public sealed class McpServer(McpTools tools, TextReader input, TextWriter outpu
             // 응답은 무시한다(우리는 요청을 보내지 않는다). 둘 다 아니면 잘못된 요청.
             return msg.ContainsKey("result") || msg.ContainsKey("error") || !hasId
                 ? null
-                : Error(id, -32600, "method 가 없습니다");
+                : Error(id, InvalidRequestCode, "method 가 없습니다");
         }
         if (msg["method"] is not JsonValue m || !m.TryGetValue<string>(out var method))
         {
-            return hasId ? Error(id, -32600, "method 는 문자열이어야 합니다") : null;
+            return hasId ? Error(id, InvalidRequestCode, "method 는 문자열이어야 합니다") : null;
         }
         if (!hasId)
         {
@@ -79,11 +85,11 @@ public sealed class McpServer(McpTools tools, TextReader input, TextWriter outpu
         }
         catch (MethodNotFound ex)
         {
-            return Error(id, -32601, $"없는 메서드: {ex.Message}");
+            return Error(id, MethodNotFoundCode, $"없는 메서드: {ex.Message}");
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or FormatException)
         {
-            return Error(id, -32602, ex.Message);
+            return Error(id, InvalidParamsCode, ex.Message);
         }
     }
 

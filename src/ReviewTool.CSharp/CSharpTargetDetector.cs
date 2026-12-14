@@ -42,6 +42,10 @@ public static class CSharpTargetDetector
         Receive = @"\bcase\s+(?:\w+\.)*(?:PacketId|PacketType|Opcode|MsgId|ProtocolId)\.(?<key>\w+)",
     };
 
+    // C# 폴더인지 볼 때 찾는 깊이와 파일 수 상한
+    private const Int32 DetectScanDepth = 6;
+    private const Int32 MaxDetectFiles = 20000;
+
     // C++ 소스가 없고 .csproj 나 .cs 가 있으면 C# 으로 본다
     public static bool IsCSharpFolder(string folder)
     {
@@ -51,7 +55,7 @@ public static class CSharpTargetDetector
             return false;
         }
         var hasCSharp = false;
-        foreach (var f in SourceFiles.Enumerate(root, _ => true, maxDepth: 6).Take(20000))
+        foreach (var f in SourceFiles.Enumerate(root, _ => true, maxDepth: DetectScanDepth).Take(MaxDetectFiles))
         {
             if (SourceFiles.IsCode(f) || f.EndsWith(".vcxproj", StringComparison.OrdinalIgnoreCase))
             {
@@ -76,6 +80,16 @@ public static class CSharpTargetDetector
         }
     }
 
+    // Presets 배치: 앞 3개는 등록 코드를 직접 찾는 규칙, 4번째는 넓은 규칙(앞 규칙이 하나도 안 걸릴 때만 켬),
+    // 그 뒤는 따로 켜는 규칙(시작·테스트)
+    private const Int32 SpecificPresetCount = 3;
+    private const Int32 BroadPresetIndex = SpecificPresetCount;
+    private const Int32 IndependentPresetStart = BroadPresetIndex + 1;
+    // 안내에 보이는 예시 수
+    private const Int32 MaxSamples = 4;
+    // 테스트 폴더를 찾는 깊이
+    private const Int32 TestScanDepth = 3;
+
     public static TargetSuggestion Suggest(string folder, string? name = null)
     {
         var root = Path.GetFullPath(folder).TrimEnd('\\', '/');
@@ -93,7 +107,7 @@ public static class CSharpTargetDetector
             Channels = [DefaultPacket()],
             ExcludePatterns = ["**/bin/**", "**/obj/**", "**/*.Designer.cs"],
         };
-        var tests = SourceFiles.Directories(root, maxDepth: 3)
+        var tests = SourceFiles.Directories(root, maxDepth: TestScanDepth)
             .Select(d => Path.GetRelativePath(root, d).Replace('\\', '/'))
             .Where(d => d.Split('/')[^1].EndsWith("Tests", StringComparison.OrdinalIgnoreCase) ||
                    d.Split('/')[^1] is "tests" or "test")
@@ -104,7 +118,7 @@ public static class CSharpTargetDetector
         }
         if (tests.Count > 0)
         {
-            notes.Add($"테스트 폴더 {tests.Count}개는 범위에서 뺍니다: {string.Join(", ", tests.Take(4))}");
+            notes.Add($"테스트 폴더 {tests.Count}개는 범위에서 뺍니다: {string.Join(", ", tests.Take(MaxSamples))}");
         }
         notes.Add("C# 은 Roslyn 으로 .cs 파일만 해석합니다(빌드·NuGet 복원 없음). 패키지 안의 형식은 \"외부\"로 보입니다.");
 
@@ -125,8 +139,8 @@ public static class CSharpTargetDetector
         {
             var matches = candidates.Where(f => ReferenceEquals(f.Rule, rules[i])).ToList();
             var samples =
-                matches.Select(f => f.ClassName is null ? f.Method : $"{f.ClassName}.{f.Method}").Distinct().Take(4)
-                    .ToList();
+                matches.Select(f => f.ClassName is null ? f.Method : $"{f.ClassName}.{f.Method}").Distinct()
+                    .Take(MaxSamples).ToList();
             var count = matches.Select(f => (f.ClassName, f.Method)).Distinct().Count();
             if (Presets[i].Name == CSharpTraceAnalyzer.StartRule)
             {
@@ -135,15 +149,16 @@ public static class CSharpTargetDetector
                     files.Where(HasTopLevelStatements).Select(f => Path.GetRelativePath(root, f).Replace('\\', '/'))
                         .ToList();
                 count += topLevelFiles.Count;
-                samples.AddRange(topLevelFiles.Take(4 - Math.Min(4, samples.Count)).Select(f => $"최상위 문({f})"));
+                samples.AddRange(topLevelFiles.Take(MaxSamples - Math.Min(MaxSamples, samples.Count))
+                    .Select(f => $"최상위 문({f})"));
             }
             presets.Add(new DetectedPreset(Presets[i], count, samples));
         }
-        var specificPresets = presets.Take(3).Where(d => d.Matches > 0).ToList();
+        var specificPresets = presets.Take(SpecificPresetCount).Where(d => d.Matches > 0).ToList();
         var chosenPresets = specificPresets.Count > 0
             ? specificPresets
-            : presets.Skip(3).Take(1).Where(d => d.Matches > 0).ToList();
-        chosenPresets.AddRange(presets.Skip(4).Where(d => d.Matches > 0));
+            : presets.Skip(BroadPresetIndex).Take(1).Where(d => d.Matches > 0).ToList();
+        chosenPresets.AddRange(presets.Skip(IndependentPresetStart).Where(d => d.Matches > 0));
         foreach (var d in presets)
         {
             d.IsEnabled = chosenPresets.Contains(d);

@@ -207,9 +207,12 @@ public sealed class TrailNode
 
     public string ShortName => TrailText.LastSegment(Name);
 
+    // 노드 id(Guid 16진수 앞자리) 길이
+    private const Int32 IdLength = 12;
+
     public static TrailNode From(DefinitionTarget target, string? parentId, TrailSite? site, Int32 order) => new()
     {
-        Id = Guid.NewGuid().ToString("N")[..12],
+        Id = Guid.NewGuid().ToString("N")[..IdLength],
         ParentId = parentId,
         Order = order,
         Site = site,
@@ -267,7 +270,11 @@ public static partial class TrailStore
 
     public static string DirectoryOf(WorkPaths paths) => Path.Combine(paths.Directory, "trails");
 
-    public static string NewId(DateTimeOffset at) => $"{at:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..6]}";
+    // 트레일 id 끝에 붙이는 Guid 16진수 앞자리 수
+    private const Int32 IdSuffixLength = 6;
+
+    public static string NewId(DateTimeOffset at) =>
+        $"{at:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..IdSuffixLength]}";
 
     // id 는 파일 이름이 된다. 경로 문자를 막는다(../ 등).
     public static bool IsValidId(string id) => IdPattern().IsMatch(id);
@@ -394,8 +401,11 @@ public static partial class TrailText
         }
     }
 
+    private const Int32 MaxCircledNumber = 20;
+
     // 원(①…⑳), 넘으면 (21)
-    public static string Circled(Int32 n) => n is >= 1 and <= 20 ? ((char)('①' + n - 1)).ToString() : $"({n})";
+    public static string Circled(Int32 n) =>
+        n is >= 1 and <= MaxCircledNumber ? ((char)('①' + n - 1)).ToString() : $"({n})";
 
     [GeneratedRegex(@"[A-Za-z_]\w*")]
     private static partial Regex Word();

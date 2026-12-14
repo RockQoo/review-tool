@@ -58,6 +58,9 @@ public sealed class LspClient : IAsyncDisposable
         return new LspClient(process);
     }
 
+    // 요청에 시간 제한을 따로 주지 않을 때의 값
+    private const Int32 DefaultTimeoutSeconds = 60;
+
     public async Task<JsonNode?> RequestAsync(string method, JsonNode? parameters, CancellationToken cancellationToken,
                                               TimeSpan? timeout = null)
     {
@@ -65,7 +68,7 @@ public sealed class LspClient : IAsyncDisposable
         var tcs = new TaskCompletionSource<JsonNode?>(TaskCreationOptions.RunContinuationsAsynchronously);
         // 시간 제한은 쓰기 대기부터 건다. 호출자 취소와 시간 초과는 구분해서 알린다:
         // 시간 초과는 함수 하나의 실패(TimeoutException)이고, 분석 전체를 멈추는 취소가 아니다.
-        using var timeoutCts = new CancellationTokenSource(timeout ?? TimeSpan.FromSeconds(60));
+        using var timeoutCts = new CancellationTokenSource(timeout ?? TimeSpan.FromSeconds(DefaultTimeoutSeconds));
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
         _pendingRequests[id] = tcs;
         try
@@ -239,16 +242,19 @@ public sealed class LspClient : IAsyncDisposable
         }
     }
 
+    // 끝낼 때 shutdown·exit 를 기다리는 시간
+    private const Int32 ShutdownTimeoutSeconds = 5;
+
     public async ValueTask DisposeAsync()
     {
         try
         {
             if (!_process.HasExited)
             {
-                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(ShutdownTimeoutSeconds));
                 try
                 {
-                    await RequestAsync("shutdown", null, cts.Token, TimeSpan.FromSeconds(5));
+                    await RequestAsync("shutdown", null, cts.Token, TimeSpan.FromSeconds(ShutdownTimeoutSeconds));
                     await NotifyAsync("exit", null, cts.Token);
                     await _process.WaitForExitAsync(cts.Token);
                 }

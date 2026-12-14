@@ -63,13 +63,16 @@ public static class SnapshotStore
     private static string Label(string id, DateTimeOffset analyzedAt) =>
         (id == PreviousId ? "직전 분석" : "저장한 기준") + $" ({analyzedAt.ToLocalTime():MM-dd HH:mm})";
 
+    // analyzedAt 을 찾으려고 파일 앞에서 읽는 바이트 수
+    private const Int32 HeadByteCount = 4096;
+
     // 최상위 "analyzedAt" 만 찾고 멈춘다(TraceGraph 직렬화에서 앞쪽에 있다). 형식이 다르면 null.
     internal static DateTimeOffset? ReadAnalyzedAt(string file)
     {
         try
         {
             using var stream = File.OpenRead(file);
-            var headBytes = new Byte[Math.Min(stream.Length, 4096)];
+            var headBytes = new Byte[Math.Min(stream.Length, HeadByteCount)];
             var read = stream.Read(headBytes, 0, headBytes.Length);
             var reader =
                 new System.Text.Json.Utf8JsonReader(headBytes.AsSpan(0, read), isFinalBlock: read == stream.Length,

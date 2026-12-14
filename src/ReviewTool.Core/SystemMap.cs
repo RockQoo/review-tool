@@ -123,6 +123,9 @@ public static class SystemMap
         return new Result(names, classes, mapLinks);
     }
 
+    // 흐름에서 따라가는 함수 수 상한
+    private const Int32 MaxFlowNodes = 5000;
+
     // 진입점 하나가 거치는 클래스: 같은 프로세스 안 호출 + 여정으로 이어진 다른 프로세스의 처리
     public static HashSet<string> ClassesOnFlow(TraceGraph graph, TraceIndex index, string entryNodeId)
     {
@@ -138,7 +141,7 @@ public static class SystemMap
         {
             seenIds.Add(s);
         }
-        while (pendingIds.Count > 0 && seenIds.Count < 5000)
+        while (pendingIds.Count > 0 && seenIds.Count < MaxFlowNodes)
         {
             foreach (var e in index.ChildrenOf(pendingIds.Dequeue()))
             {

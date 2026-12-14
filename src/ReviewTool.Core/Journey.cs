@@ -296,6 +296,9 @@ public sealed class Journey
         return true;
     }
 
+    // 이 이름을 직접 보낸 곳을 펼치는 수
+    private const Int32 MaxDirectSenders = 12;
+
     private JourneyNode BuildUp(Rp rp, LinkInfo? info, HashSet<string> onPathIds, Int32 depth,
                                 HashSet<string> expandedIds)
     {
@@ -314,7 +317,8 @@ public sealed class Journey
         var senders = rp.Site is { Key.Length: > 0 } site
             ? _keySends.GetValueOrDefault((site.Channel, site.Key)) ?? []
             : [];
-        foreach (var s in senders.GroupBy(s => s.NodeId).Select(nodeSenders => nodeSenders.First()).Take(12))
+        foreach (var s in senders.GroupBy(s => s.NodeId).Select(nodeSenders => nodeSenders.First())
+                     .Take(MaxDirectSenders))
         {
             foreach (var (p, pathIds) in AboveOrSelf(s.NodeId, s.Site.Line))
             {
@@ -350,6 +354,9 @@ public sealed class Journey
         return station;
     }
 
+    // 이 함수 아래에서 보내는 곳을 따라가는 수
+    private const Int32 MaxSendsFollowed = 30;
+
     private JourneyNode BuildDown(Rp rp, LinkInfo? info, HashSet<string> onPathIds, Int32 depth,
                                   HashSet<string> expandedIds)
     {
@@ -381,7 +388,7 @@ public sealed class Journey
                 }
             }
         }
-        foreach (var s in sends.Take(30))
+        foreach (var s in sends.Take(MaxSendsFollowed))
         {
             var pathIds = PathTo(parents, s.NodeId);
             var childInfo = new LinkInfo(s.Key, s, pathIds);

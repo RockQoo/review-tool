@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using ReviewTool.Core;
+using ReviewTool.Cpp.Lsp;
 
 namespace ReviewTool.Cpp;
 
@@ -82,8 +83,7 @@ internal sealed class CallTreeWalker(TargetConfig config, TraceGraph graph, Clan
         {
             ["name"] = candidate.Method,
             ["detail"] = candidate.ClassName is null ? candidate.Method : $"{candidate.ClassName}::{candidate.Method}",
-            // LSP SymbolKind.Function
-            ["kind"] = 12,
+            ["kind"] = LspSymbolKind.Function,
             ["uri"] = PathUri.ToUri(candidate.File),
             ["range"] = new JsonObject { ["start"] = position.DeepClone(), ["end"] = position.DeepClone() },
             ["selectionRange"] = new JsonObject { ["start"] = position.DeepClone(), ["end"] = position.DeepClone() },
@@ -365,7 +365,7 @@ internal sealed class CallTreeWalker(TargetConfig config, TraceGraph graph, Clan
             return new JsonObject
             {
                 ["name"] = name,
-                ["kind"] = 12,
+                ["kind"] = LspSymbolKind.Function,
                 ["uri"] = PathUri.ToUri(def.Path),
                 ["range"] = new JsonObject { ["start"] = at.DeepClone(), ["end"] = at.DeepClone() },
                 ["selectionRange"] = new JsonObject { ["start"] = at.DeepClone(), ["end"] = at.DeepClone() },
@@ -794,8 +794,8 @@ internal sealed class CallTreeWalker(TargetConfig config, TraceGraph graph, Clan
 
     private static NodeKind KindOf(JsonObject item) => item["kind"]?.GetValue<Int32>() switch
     {
-        6 => NodeKind.Method,
-        9 => NodeKind.Constructor,
+        LspSymbolKind.Method => NodeKind.Method,
+        LspSymbolKind.Constructor => NodeKind.Constructor,
         _ => NodeKind.Function,
     };
 }

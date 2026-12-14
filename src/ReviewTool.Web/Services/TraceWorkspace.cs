@@ -196,6 +196,9 @@ public sealed class TraceWorkspace(IConfiguration configuration, IWebHostEnviron
         return current is null || baseline is null ? null : SnapshotComparer.Compare(baseline, current.Value.Graph);
     }
 
+    // 신선도 확인 결과를 다시 쓰는 시간
+    private const Int32 FreshnessCacheSeconds = 10;
+
     // 분석 결과가 지금 코드와 같은지. 파일 목록·크기·시각 비교(다르면 해시)라 분석은 돌리지 않는다.
     // 저장소를 도는 일이라 화면 스레드가 아니라 백그라운드에서 하고, 같은 대상의 진행 중·최근(10초) 검사는
     // 탭이 여러 개여도 하나를 같이 쓴다.
@@ -210,7 +213,8 @@ public sealed class TraceWorkspace(IConfiguration configuration, IWebHostEnviron
         lock (_lock)
         {
             if (_freshnessChecks.TryGetValue(name, out var cached) && ReferenceEquals(cached.Graph, graph) &&
-                (!cached.Task.IsCompleted || DateTime.UtcNow - cached.StartedAt < TimeSpan.FromSeconds(10)))
+                (!cached.Task.IsCompleted ||
+                 DateTime.UtcNow - cached.StartedAt < TimeSpan.FromSeconds(FreshnessCacheSeconds)))
             {
                 return cached.Task;
             }
@@ -275,7 +279,7 @@ public sealed class TraceWorkspace(IConfiguration configuration, IWebHostEnviron
                     _indexes[name] = new TraceIndex(graph);
                 }
                 StatusMessage = $"완료: 함수 {graph.Nodes.Count}개, 호출 {graph.Edges.Count}개, " +
-                    $"{graph.DurationMs / 1000.0:F1}초";
+                    $"{graph.DurationMs / TraceGraph.MillisecondsPerSecond:F1}초";
             }
             catch (OperationCanceledException)
             {

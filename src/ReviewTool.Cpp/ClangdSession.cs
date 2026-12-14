@@ -15,6 +15,11 @@ public sealed class ClangdSession : IAsyncDisposable
     public event Action<string>? IndexProgress;
     public List<string> StderrTailLines { get; } = [];
 
+    // 남겨 두는 clangd 표준 오류 끝 줄 수
+    private const Int32 MaxStderrTailLines = 50;
+    // 요청 하나(initialize·정의·심볼 찾기)의 시간 제한
+    private const Int32 RequestTimeoutSeconds = 30;
+
     private ClangdSession(LspClient client)
     {
         _client = client;
@@ -24,7 +29,7 @@ public sealed class ClangdSession : IAsyncDisposable
             lock (StderrTailLines)
             {
                 StderrTailLines.Add(line);
-                if (StderrTailLines.Count > 50)
+                if (StderrTailLines.Count > MaxStderrTailLines)
                 {
                     StderrTailLines.RemoveAt(0);
                 }
@@ -84,7 +89,8 @@ public sealed class ClangdSession : IAsyncDisposable
         };
         try
         {
-            await client.RequestAsync("initialize", init, cancellationToken, TimeSpan.FromSeconds(30));
+            await client.RequestAsync("initialize", init, cancellationToken,
+                                      TimeSpan.FromSeconds(RequestTimeoutSeconds));
             await client.NotifyAsync("initialized", new JsonObject(), cancellationToken);
             return session;
         }
@@ -109,6 +115,9 @@ public sealed class ClangdSession : IAsyncDisposable
         }
     }
 
+    // 파일마다 남기는 오류 문구 수
+    private const Int32 MaxErrorsKept = 3;
+
     private void OnDiagnostics(JsonNode? parameters)
     {
         var uri = parameters?["uri"]?.GetValue<string>();
@@ -123,7 +132,7 @@ public sealed class ClangdSession : IAsyncDisposable
             .ToList();
         lock (_errors)
         {
-            _errors[PathUri.ToPath(uri)] = (errors.Count, errors.Take(3).ToList());
+            _errors[PathUri.ToPath(uri)] = (errors.Count, errors.Take(MaxErrorsKept).ToList());
         }
     }
 
@@ -161,6 +170,9 @@ public sealed class ClangdSession : IAsyncDisposable
             IndexProgress?.Invoke(message);
         }
     }
+
+    // 색인 상태를 다시 보는 간격
+    private const Int32 IndexPollMs = 250;
 
     // 백그라운드 색인이 끝날 때까지 기다린다. outgoingCalls 는 색인으로 답하므로 끝나기 전에는 빈 답이 온다.
     // 캐시가 이미 최신이면 시작 알림조차 없으므로, quietPeriod 동안 시작이 없으면 끝난 것으로 본다.
@@ -201,8 +213,8 @@ public sealed class ClangdSession : IAsyncDisposable
             {
                 return true;
             }
-            await Task.Delay(TimeSpan.FromMilliseconds(250), cancellationToken);
-            waitedQuiet += TimeSpan.FromMilliseconds(250);
+            await Task.Delay(TimeSpan.FromMilliseconds(IndexPollMs), cancellationToken);
+            waitedQuiet += TimeSpan.FromMilliseconds(IndexPollMs);
         }
         return false;
     }
@@ -257,7 +269,7 @@ public sealed class ClangdSession : IAsyncDisposable
         {
             ["textDocument"] = new JsonObject { ["uri"] = PathUri.ToUri(path) },
             ["position"] = new JsonObject { ["line"] = line0, ["character"] = character },
-        }, cancellationToken, TimeSpan.FromSeconds(30));
+        }, cancellationToken, TimeSpan.FromSeconds(RequestTimeoutSeconds));
         var first = result switch
         {
             JsonArray results => results.FirstOrDefault() as JsonObject,
@@ -289,7 +301,7 @@ public sealed class ClangdSession : IAsyncDisposable
         var result = await _client.RequestAsync("workspace/symbol", new JsonObject
         {
             ["query"] = query,
-        }, cancellationToken, TimeSpan.FromSeconds(30));
+        }, cancellationToken, TimeSpan.FromSeconds(RequestTimeoutSeconds));
         return result as JsonArray ?? [];
     }
 

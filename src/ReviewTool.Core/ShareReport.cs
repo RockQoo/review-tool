@@ -25,6 +25,9 @@ public static class ShareReport
         public Int32 MaxEntries { get; set; } = 60;
     }
 
+    // 흐름 요약 들여쓰기 깊이 상한(더 깊으면 같은 들여쓰기)
+    private const Int32 MaxSummaryIndent = 8;
+
     public static string Build(TraceGraph graph, TraceIndex index, Options options, Checks.Report? checks = null)
     {
         var entries = (options.EntryNodeIds.Count == 0
@@ -104,7 +107,8 @@ public static class ShareReport
                     foreach (var i in summary.Items)
                     {
                         var caller = graph.Nodes[i.CallerId];
-                        sb.Append(' ', Math.Min(i.Depth, 8) * 2).Append("- [").Append(string.Join(", ", i.Tags))
+                        sb.Append(' ', Math.Min(i.Depth, MaxSummaryIndent) * 2).Append("- [")
+                          .Append(string.Join(", ", i.Tags))
                           .Append("] ")
                           .Append(i.CalleeId.Length > 0 ? graph.Nodes[i.CalleeId].Name : $"{caller.Name} 본문")
                           .Append("  (").Append(caller.File).Append(':').Append(i.Line).Append(')');
@@ -138,8 +142,11 @@ public static class ShareReport
         return options.ShouldIncludeAbsolutePaths ? text : HidePaths(text, graph.RootDirectory);
     }
 
+    private const Int32 DefaultTreeLines = 120;
+
     // 공유용 트리: 분석 범위 안 함수만, 내부 id 없이. 추정 연결·멈춘 이유·이미 펼친 함수는 표시한다.
-    private static string Tree(TraceGraph graph, TraceIndex index, string rootId, Int32 maxDepth, Int32 maxLines = 120)
+    private static string Tree(TraceGraph graph, TraceIndex index, string rootId, Int32 maxDepth,
+                               Int32 maxLines = DefaultTreeLines)
     {
         var sb = new StringBuilder();
         var lines = 0;
@@ -202,6 +209,7 @@ public static class ShareReport
     ];
 
     private const Int32 MaxFindingsShown = 50;
+    private const Int32 MaxEvidenceShown = 5;
 
     private static void AppendFindings(StringBuilder sb, List<Checks.Finding> findings, bool shouldIncludeSource)
     {
@@ -210,7 +218,7 @@ public static class ShareReport
             sb.Append("- **").Append(f.Rule).Append("** ").Append(f.Title).Append(" · 확실도 ")
               .Append(Core.Checks.CertaintyText(f.Certainty))
               .Append(" · ").Append(f.Site).Append('\n');
-            foreach (var e in f.EvidenceItems.Take(5))
+            foreach (var e in f.EvidenceItems.Take(MaxEvidenceShown))
             {
                 sb.Append("  - ").Append(e.Site).Append(' ').Append(e.Note);
                 if (shouldIncludeSource && e.Text.Length > 0)

@@ -27,7 +27,7 @@ public sealed class InputFile
     public static string HashOf(string path)
     {
         using var stream = System.IO.File.OpenRead(path);
-        return Convert.ToHexString(SHA256.HashData(stream))[..16];
+        return Convert.ToHexString(SHA256.HashData(stream))[..Freshness.HashLength];
     }
 }
 
@@ -102,6 +102,9 @@ public static class Freshness
                                    isConfigChanged);
     }
 
+    // 파일·설정 지문으로 남기는 SHA-256 16진수 앞자리 수
+    internal const Int32 HashLength = 16;
+
     public static string HashText(string text) =>
-        Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)))[..16];
+        Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)))[..HashLength];
 }
