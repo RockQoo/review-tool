@@ -130,6 +130,11 @@ export function scrollToSelector(selector) {
     document.querySelector(selector)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
 }
 
+// 트레일: 이동한 노드 머리에 키보드 포커스(스크롤은 scrollToSelector 가 한다)
+export function focusSelector(selector) {
+    document.querySelector(selector)?.focus({ preventScroll: true });
+}
+
 export function render(id, elements, rootId, path, dotnet, picked) {
     destroy(id);
     const container = document.getElementById(id);

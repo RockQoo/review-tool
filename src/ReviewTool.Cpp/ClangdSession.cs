@@ -95,8 +95,42 @@ public sealed class ClangdSession : IAsyncDisposable
         }
     }
 
+    // 연 파일마다 clangd 가 알린 오류(심각도 1) 수와 앞의 몇 줄. 트레일이 "정의를 찾지 못함"의 이유로 보인다
+    // (헤더를 혼자 해석하면 그 헤더가 직접 include 하지 않은 형식 때문에 이름이 안 풀릴 수 있다).
+    private readonly Dictionary<string, (int Count, List<string> First)> errors_ = new(StringComparer.OrdinalIgnoreCase);
+
+    public (int Count, IReadOnlyList<string> First) ErrorsOf(string path)
+    {
+        lock (errors_)
+        {
+            return errors_.TryGetValue(Path.GetFullPath(path), out var e) ? (e.Count, e.First) : (0, []);
+        }
+    }
+
+    private void OnDiagnostics(JsonNode? parameters)
+    {
+        var uri = parameters?["uri"]?.GetValue<string>();
+        if (uri is null)
+        {
+            return;
+        }
+        var errors = (parameters!["diagnostics"] as JsonArray ?? []).OfType<JsonObject>()
+            .Where(d => d["severity"]?.GetValue<int>() == 1)
+            .Select(d => $"{(d["range"]?["start"]?["line"]?.GetValue<int>() ?? -1) + 1}줄: {d["message"]?.GetValue<string>()}")
+            .ToList();
+        lock (errors_)
+        {
+            errors_[PathUri.ToPath(uri)] = (errors.Count, errors.Take(3).ToList());
+        }
+    }
+
     private void OnNotification(string method, JsonNode? parameters)
     {
+        if (method == "textDocument/publishDiagnostics")
+        {
+            OnDiagnostics(parameters);
+            return;
+        }
         if (method != "$/progress" || parameters?["token"]?.ToString() != "backgroundIndexProgress")
         {
             return;

@@ -2,7 +2,7 @@ using System.Globalization;
 using ReviewTool.Core;
 using ReviewTool.Cpp;
 
-// 개발용: clangd 가 실제로 무엇을 돌려주는지 본다.
+// 개발용: clangd 가 실제로 무엇을 돌려주는지 본다(정의 위치, 호출 계층, 색인 심볼).
 //   review-tool probe <targets/이름.json> <상대경로> <줄(1부터)> <열(0부터)> [workspace 심볼 질의]
 internal static class Probe
 {
@@ -15,6 +15,19 @@ internal static class Probe
                                                                  paths.CompileDbDirectory, CancellationToken.None);
         await session.OpenAsync(file, CancellationToken.None);
         await session.WaitForIndexAsync(TimeSpan.FromSeconds(5), TimeSpan.FromMinutes(5), CancellationToken.None);
+        var definition = await session.RawRequestAsync("textDocument/definition", new System.Text.Json.Nodes.JsonObject
+        {
+            ["textDocument"] = new System.Text.Json.Nodes.JsonObject { ["uri"] = PathUri.ToUri(file) },
+            ["position"] = new System.Text.Json.Nodes.JsonObject { ["line"] = line, ["character"] = col },
+        }, CancellationToken.None);
+        Console.WriteLine("definition: " + definition?.ToJsonString());
+        lock (session.StderrTail)
+        {
+            foreach (var l in session.StderrTail.TakeLast(10))
+            {
+                Console.Error.WriteLine("clangd: " + l);
+            }
+        }
         var item = await session.PrepareCallHierarchyAsync(file, line, col, CancellationToken.None);
         Console.WriteLine("prepare: " + item?.ToJsonString());
         if (item is not null)

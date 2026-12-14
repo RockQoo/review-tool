@@ -9,6 +9,9 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <AssemblyName>ReviewTool.Desktop</AssemblyName>
+    <!-- SDK 11 의 Debug 빌드는 핫 리로드 브라우저 도구 모듈을 넣는데, Web 을 참조하는 이 창 프로젝트에서는
+         그 모듈의 endpoint 가 없어 빌드가 실패한다. 창 앱은 핫 리로드를 쓰지 않으므로 끈다. -->
+    <EnableHotReloadInRuntimeConfigDevFile>false</EnableHotReloadInRuntimeConfigDevFile>
   </PropertyGroup>
 
   <ItemGroup>

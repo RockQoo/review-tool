@@ -1,0 +1,87 @@
+namespace ReviewTool.Core;
+
+public enum TrailState
+{
+    Same,       // 붙일 때와 같은 본문, 같은 자리
+    Moved,      // 본문은 같은데 자리(줄)가 옮겨짐
+    Changed,    // 본문 지문이 다름("바뀜")
+    Missing,    // 지금 코드에서 찾지 못함(파일·이름·시그니처가 바뀌었을 수 있음)
+    External,   // 범위 밖 정의(따라가지 않음)
+}
+
+// 그릴 때 지금 코드에서 다시 찾은 노드 본문
+public sealed record TrailBody(TrailState State, int StartLine, int EndLine, int NameLine, int NameColumn,
+                               IReadOnlyList<string> Lines, string Signature, string BodyHash, string Reason = "")
+{
+    public static TrailBody Of(TrailState state, string reason) => new(state, 0, 0, 0, 0, [], "", "", reason);
+}
+
+// 트레일 노드를 지금 코드에서 다시 찾는다. 분석 결과·언어 서버 없이 소스 텍스트만 본다.
+// 1) 저장한 이름 위치에서 범위를 찾아 시그니처가 같으면 그 자리
+// 2) 아니면 같은 파일에서 같은 이름이 나오는 곳 중 시그니처가 같은 곳(옛 자리에서 가까운 것)
+// 3) 못 찾으면 Missing. 본문 지문이 붙일 때와 다르면 Changed.
+public static class TrailLocator
+{
+    public const int MaxLines = 400;   // 화면에 그릴 최대 줄 수(넘으면 잘라서 보인다)
+
+    public static TrailBody Locate(TrailNode node, string root, ISourceSpanFinder finder, Func<string, string[]> readLines)
+    {
+        if (node.External)
+        {
+            return TrailBody.Of(TrailState.External, "분석 범위 밖 정의라 따라가지 않습니다");
+        }
+        if (node.File.Length == 0)
+        {
+            return TrailBody.Of(TrailState.Missing, "파일을 모릅니다");
+        }
+        var path = Path.GetFullPath(Path.Combine(root, node.File));
+        var lines = readLines(path);
+        if (lines.Length == 0)
+        {
+            return TrailBody.Of(TrailState.Missing, $"파일이 없거나 비었습니다: {node.File}");
+        }
+        var shortName = node.ShortName;
+
+        // 1) 저장한 이름 위치
+        if (node.NameLine >= 1 && node.NameLine <= lines.Length &&
+            TrailText.Occurrences(lines[node.NameLine - 1], shortName).Contains(node.NameColumn) &&
+            Try(node, lines, finder, node.NameLine, node.NameColumn) is { } here && here.Signature == node.Signature)
+        {
+            return here with { State = here.BodyHash == node.BodyHash ? TrailState.Same : TrailState.Changed };
+        }
+
+        // 2) 같은 이름이 나오는 곳에서 시그니처가 같은 곳(옛 자리에서 가까운 순)
+        var candidates = new List<(int Line, int Col)>();
+        for (var i = 0; i < lines.Length; i++)
+        {
+            foreach (var col in TrailText.Occurrences(lines[i], shortName))
+            {
+                candidates.Add((i + 1, col));
+            }
+        }
+        foreach (var (line, col) in candidates.OrderBy(c => Math.Abs(c.Line - node.NameLine)).Take(300))
+        {
+            if (Try(node, lines, finder, line, col) is { } found && found.Signature == node.Signature)
+            {
+                return found with { State = found.BodyHash == node.BodyHash ? TrailState.Moved : TrailState.Changed };
+            }
+        }
+        return TrailBody.Of(TrailState.Missing,
+            candidates.Count == 0 ? $"{node.File} 에 {shortName} 이(가) 없습니다(이름이 바뀌었거나 옮겨졌을 수 있음)"
+                                  : $"{node.File} 에서 같은 시그니처를 찾지 못했습니다(시그니처가 바뀌었을 수 있음)");
+    }
+
+    private static TrailBody? Try(TrailNode node, string[] lines, ISourceSpanFinder finder, int nameLine, int nameCol)
+    {
+        var span = finder.SpanAt(lines, nameLine, nameCol);
+        if (span is null || span.HasBody != node.HasBody)
+        {
+            return null;
+        }
+        var end = Math.Min(span.EndLine, lines.Length);
+        var full = TrailSource.Text(lines, span.StartLine, end);
+        var shown = lines.Skip(span.StartLine - 1).Take(Math.Min(end - span.StartLine + 1, MaxLines)).ToList();
+        return new TrailBody(TrailState.Same, span.StartLine, end, nameLine, nameCol, shown,
+                             CodeFingerprint.Signature(full), CodeFingerprint.Body(full));
+    }
+}

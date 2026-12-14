@@ -93,7 +93,7 @@ await scene('main', '기본 화면', '진입점 고르기 → 트리에서 함�
   { sel: 'header button', text: '대상 추가', name: '대상 추가', desc: '새 폴더 등록 · 설정 자동 생성' },
   { sel: 'header button', text: '다시 분석', name: '다시 분석', desc: '고른 대상의 소스를 다시 읽어 호출 트리 새로 만들기 · 코드는 안 고침' },
   { sel: '.editor-pick', name: '코드 열기', desc: '"열기"·줄 번호를 누르면 띄울 프로그램 (이 도구는 편집 안 함)' },
-  { sel: '.views', name: '보기 전환', desc: '보기 8가지 (아래 표)' },
+  { sel: '.views', name: '보기 전환', desc: '보기 9가지 (아래 표)' },
   { sel: '.fresh', name: '신선도', desc: '분석 뒤 코드 바뀜 여부 · 30초마다' },
   { sel: '.meta button', text: '비교', name: '비교', desc: '수정 전후 구조 비교' },
   { sel: '.meta button', text: '보고서', name: '보고서', desc: '공유용 Markdown' },
@@ -115,6 +115,8 @@ await scene('main', '기본 화면', '진입점 고르기 → 트리에서 함�
   { sel: '#frame-0 button', text: '영향', name: '영향', desc: '바꾸면 영향받는 패킷' },
   { sel: '#frame-0 button', text: '열기', name: '열기', desc: '편집기에서 이 함수' },
   { sel: '#frame-0 button', text: '아래 닫기', name: '아래 닫기', desc: '이 칸 아래 지우기' },
+  { sel: '#frame-0 .frame-trail', name: '트레일', desc: '이 함수에서 트레일 시작' },
+  { sel: '.flow-tools button', text: '트레일로', name: '트레일로', desc: '코드 스택 경로를 트레일 한 줄기로' },
   { sel: '#frame-0 .line.open .ln', name: '줄 번호', desc: '편집기에서 이 줄' },
   { sel: '#frame-0 .line.open', name: '호출 줄', desc: '누르면 부르는 함수 목록' },
   { sel: '#frame-0 .callees', name: '호출 단추', desc: '누르면 한 단계 더 · 파랑 = 따라 들어간 함수' },
@@ -132,6 +134,7 @@ await sleep(800);
 await scene('search', '함수 검색', '왼쪽 검색칸에 함수 이름(두 글자 이상)', [
   { sel: '.entries .search', name: '검색칸', desc: '진입점과 함수 이름을 같이 찾음' },
   { sel: '.entries .fn-result', name: '함수 결과', desc: '누르면 진입점부터 이 함수까지 코드 스택' },
+  { sel: '.entries .fn-row .trail-start', name: '트레일 시작', desc: '이 함수에서 트레일 시작' },
   { sel: '.impact', name: '닿는 진입점', desc: '이 함수에 닿는 패킷 목록 · 다른 경로 고르기' },
   { sel: '.pane.stack .frame:last-of-type .fname', name: '찾은 함수', desc: '코드 스택 맨 아래' },
 ]);
@@ -141,7 +144,7 @@ await click('.entries .entry', ENTRY);
 await click('.tree .row', FN);
 await waitFor(`document.querySelectorAll('.frame').length >= 2`);
 
-await scene('views', '보기 전환 아이콘', '상단 아이콘 8개', [
+await scene('views', '보기 전환 아이콘', '상단 아이콘 9개', [
   { sel: '.views button[title="트리 보기"]', name: '트리', desc: '호출을 들여쓰기로' },
   { sel: '.views button[title="노드 보기"]', name: '노드', desc: '호출을 그래프로' },
   { sel: '.views button[title^="노드 크게"]', name: '노드 크게', desc: '그래프 위 · 코드 아래' },
@@ -150,6 +153,7 @@ await scene('views', '보기 전환 아이콘', '상단 아이콘 8개', [
   { sel: '.views button[title^="전체 흐름도"]', name: '전체 흐름도', desc: '프로세스 × 클래스 지도' },
   { sel: '.views button[title^="클래스 다이어그램"]', name: '클래스', desc: '상속 · 멤버' },
   { sel: '.views button[title^="점검 규칙"]', name: '점검 규칙', desc: '락 안 I/O 등 규칙 위반' },
+  { sel: '.views button[title^="트레일"]', name: '트레일', desc: '읽으며 고른 길을 트리로' },
 ], { sel: '.views', pad: 6, zoom: 2 });
 
 // ---- 패널: 영향 · 비교 · AI 질문 · 보고서 · 신선도 · 못 본 것 ----
@@ -277,6 +281,63 @@ await scene('checks', '점검 규칙', '설정한 규칙 위반 찾기', [
   { sel: '.rule-table', name: '규칙 표', desc: '돌았음 · 꺼짐 · 오류 · 지적 수' },
   { sel: '.checks .finding-list, .checks .hint-line, .checks .note', name: '지적', desc: '누르면 경로 + 근거 줄 표시 (지금은 0건)' },
 ]);
+await view('트리 보기');
+
+// ---- 트레일: 진입점 칸에서 시작 → 본문 이름 둘(형제) → 한 단계 더 ----
+await click('.entries .entry', ENTRY);
+await waitFor(`!!document.querySelector('#frame-0 .frame-trail')`);
+await click('#frame-0 .frame-trail');
+await waitFor(`!!document.querySelector('.trail-view .trail-node')`);
+const trailRoot = await evaluate(`document.querySelector('.trail-tree > .trail-node').id`);
+const trailKids = id => `document.getElementById(${JSON.stringify(id)}).querySelectorAll(':scope > .trail-children > .trail-node').length`;
+let trailCandidates = false;
+// 본문의 호출 이름(시그니처 줄 빼고, 뒤가 '(' 이고 아직 안 누른 것)을 누른다. 후보 창이 뜨면 장면을 찍고 첫 후보를 고른다
+const trailFollow = async id => {
+  const before = await evaluate(trailKids(id));
+  const ok = await evaluate(`(() => { const t = [...document.querySelectorAll('#${id} > .trail-code .line:not(:first-child) .tid')]
+    .find(t => (t.nextSibling?.textContent ?? '').trimStart().startsWith('(') && !t.nextSibling?.classList?.contains('trail-badge'));
+    if (!t) return false; t.click(); return true; })()`);
+  if (!ok) return false;
+  await waitFor(`(${trailKids(id)}) > ${before} || !!document.querySelector('#${id} > .trail-candidates') || !!document.querySelector('#${id} > .trail-msg')`, 240000);
+  if (await evaluate(`!!document.querySelector('#${id} > .trail-candidates')`)) {
+    if (!trailCandidates) {
+      trailCandidates = true;
+      await evaluate(`document.querySelector('#${id} > .trail-candidates').scrollIntoView({ block: 'center' })`);
+      await sleep(400);
+      await scene('trail-candidates', '트레일 후보 고르기', '정의가 여럿이거나 추정이면 후보 창', [
+        { sel: '.trail-candidates', name: '후보 창', desc: '구현 후보 · 추정 연결 · 이름으로 찾음' },
+        { sel: '.trail-candidate', name: '후보', desc: '누르면 그 정의가 자식으로' },
+      ]);
+    }
+    await evaluate(`document.querySelector('#${id} > .trail-candidates .trail-candidate').click()`);
+    await waitFor(`(${trailKids(id)}) > ${before}`);
+  }
+  return (await evaluate(trailKids(id))) > before;
+};
+await trailFollow(trailRoot);
+await trailFollow(trailRoot);
+const trailChild = await evaluate(`document.querySelector('#${trailRoot} > .trail-children > .trail-node')?.id ?? null`);
+if (trailChild) await trailFollow(trailChild);
+await evaluate(`document.querySelector('.trail-tree').closest('.pane, .trail-view')?.scrollTo?.(0, 0); document.querySelector('#${trailRoot}').scrollIntoView({ block: 'start' })`);
+await sleep(600);
+await scene('trail', '트레일', '이름을 누르면 정의가 자식으로 · 같은 노드에서 누른 것끼리 형제', [
+  { sel: '.views button[title^="트레일"]', name: '트레일 보기', desc: '상단 아이콘' },
+  { sel: '.trail-bar select', name: '트레일 목록', desc: '대상마다 여러 개 · 고르기' },
+  { sel: '.trail-bar button.trail-rename', name: '이름 바꾸기', desc: '트레일 이름' },
+  { sel: '.trail-bar button.trail-reload', name: '다시 읽기', desc: '코드를 다시 읽어 바뀜·옮겨짐 표시' },
+  { sel: '.trail-bar button.trail-delete', name: '트레일 지우기', desc: '확인 뒤 파일 삭제' },
+  { sel: `#${trailRoot} > .trail-head`, name: '노드 머리', desc: '←/→ 부모·자식 · ↑/↓ 형제 · Enter 접기' },
+  { sel: `#${trailRoot} > .trail-head .twisty`, name: '접기', desc: '본문과 아래 숨기기' },
+  { sel: '.trail-children > .trail-node > .trail-head button.trail-remove', name: '노드 지우기', desc: '이 노드와 아래 (뿌리는 안 됨)' },
+  { sel: `#${trailRoot} > .trail-code .tid`, name: '이름', desc: '누르거나 Enter → 정의가 자식으로 · 같은 자리는 기존 자식으로 이동' },
+  { sel: `#${trailRoot} > .trail-code .trail-badge`, name: '번호 표시', desc: '①② = 자식이 붙은 자리 · 누르면 그 자식으로' },
+  { sel: '.trail-children > .trail-node > .trail-head .trail-num', name: '자식 번호', desc: '부모 본문의 같은 번호' },
+  { sel: '.trail-children > .trail-node > .trail-from .trail-back', name: '돌아가기', desc: '↑ 부모의 N번째 줄 이름' },
+  { sel: '.trail-children > .trail-node > .trail-head button', text: '▲', name: '순서', desc: '형제 순서 바꾸기 (기본은 누른 순서)' },
+]);
+// 찍은 트레일은 지운다(대상 data 에 남기지 않음)
+await click('.trail-bar button.trail-delete');
+await click('.trail-bar button.trail-delete-yes');
 await view('트리 보기');
 
 // ---- 대상 추가 ----

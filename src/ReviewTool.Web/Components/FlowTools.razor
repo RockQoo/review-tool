@@ -15,6 +15,12 @@
     <button class="link icon-btn @(asking ? "on" : "")" title="이 흐름을 문맥으로 AI 에게 질문" @onclick="ToggleAsk">
         <span class="ico" style="--icon: url('lib/lucide/message-square-text.svg')"></span> AI 에게 질문
     </button>
+    @if (OnToTrail.HasDelegate)
+    {
+        <button class="link icon-btn" title="지금 코드 스택 경로(진입점 → 이 함수)를 한 줄기 트레일로 만들어 트레일 보기에서 엽니다" @onclick="() => OnToTrail.InvokeAsync()">
+            <span class="ico" style="--icon: url('img/trail.svg')"></span> 트레일로
+        </button>
+    }
     @if (copied is not null)
     {
         <span class="flow-note">@copied</span>
@@ -95,6 +101,8 @@
     [Parameter, EditorRequired] public TraceGraph Graph { get; set; } = default!;
     [Parameter, EditorRequired] public IReadOnlyList<string> Path { get; set; } = [];
     [Parameter] public IReadOnlyCollection<string>? ChangedFiles { get; set; }
+    // 코드 스택 경로를 트레일로(8단계). 없으면 단추를 그리지 않는다.
+    [Parameter] public EventCallback OnToTrail { get; set; }
 
     private static readonly (string Label, string Text)[] Presets =
     [

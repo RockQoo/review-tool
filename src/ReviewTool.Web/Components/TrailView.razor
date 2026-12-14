@@ -1,0 +1,674 @@
+@using ReviewTool.Core
+@using ReviewTool.Web.Services
+@implements IAsyncDisposable
+@inject TrailService Trails
+@inject TraceWorkspace Workspace
+@inject IJSRuntime JS
+
+@* 트레일(8단계): 사람이 읽으며 고른 길을 트리로. 노드마다 지금 코드의 본문을 보이고, 본문의 이름을 누르면 그 정의가
+   누른 노드의 자식으로 붙는다(같은 노드에서 누른 것끼리는 형제). 부모 본문의 ①②… 와 자식 머리의 번호가 같다. *@
+<div class="trail-view">
+    <div class="trail-bar">
+        @if (trails.Count > 0)
+        {
+            <select value="@(trail?.Id ?? "")" @onchange="OnPick" aria-label="트레일 고르기" title="이 대상의 트레일(최근에 고친 것이 위)">
+                @foreach (var t in trails)
+                {
+                    <option value="@t.Id">@t.Name (@t.Nodes.Count)</option>
+                }
+            </select>
+        }
+        @if (trail is not null)
+        {
+            @if (renaming)
+            {
+                <input class="trail-name" @bind="newName" @bind:event="oninput" @onkeydown="OnRenameKey" placeholder="트레일 이름" aria-label="트레일 이름" />
+                <button class="link" @onclick="Rename">저장</button>
+                <button class="link" @onclick="() => renaming = false">취소</button>
+            }
+            else
+            {
+                <button class="link trail-rename" title="트레일 이름 바꾸기" @onclick="StartRename">이름 바꾸기</button>
+            }
+            <button class="link trail-reload" title="지금 코드에서 노드를 다시 찾습니다(파일을 고친 뒤)" @onclick="Reload">다시 읽기</button>
+            @if (confirmDelete)
+            {
+                <span class="warn">"@trail.Name" 을(를) 지울까요?</span>
+                <button class="link warn trail-delete-yes" @onclick="DeleteTrail">지우기</button>
+                <button class="link" @onclick="() => confirmDelete = false">취소</button>
+            }
+            else
+            {
+                <button class="link trail-delete" title="이 트레일 지우기(data/@Target/trails 의 파일)" @onclick="() => confirmDelete = true">트레일 지우기</button>
+            }
+        }
+        @if (!Trails.IsReady(Target) && trail is not null)
+        {
+            <span class="hint-line">처음 누르면 정의 찾기를 시작합니다(C++: clangd 시작·색인 읽기에 시간이 걸릴 수 있음)</span>
+        }
+    </div>
+
+    @if (trail is null)
+    {
+        <p class="hint">트레일이 없습니다. 코드 스택의 <b>트레일</b> 단추, 함수 검색 결과의 <b>트레일</b>, 또는 코드 스택 위 <b>트레일로</b>로 시작하세요.
+            본문의 이름(호출·형식·필드)을 누르면 그 정의가 아래에 자식으로 붙습니다.</p>
+    }
+    else
+    {
+        <div class="trail-legend">이름을 누르면 정의가 그 노드의 자식으로 붙습니다 · ①② = 누른 자리(누르면 그 자식으로) · 노드 머리에서 ←/→ = 부모/자식, ↑/↓ = 형제, Enter = 접기 · 이름에서 Enter = 따라가기</div>
+        <div class="trail-tree" role="tree" aria-label="트레일">
+            @RenderNode(trail.Root)
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Target { get; set; } = "";
+    [Parameter] public TraceGraph? Graph { get; set; }
+    [Parameter] public string? TrailId { get; set; }
+    [Parameter] public EventCallback<string?> TrailIdChanged { get; set; }
+    [Parameter] public EventCallback<(string File, int Line)> OnOpen { get; set; }
+
+    private List<Trail> trails = [];
+    private Trail? trail;
+    private string? loadedFor;
+    private string root = "";
+    private string language = "cpp";
+    private readonly Dictionary<string, TrailBody> bodies = [];
+    private readonly Dictionary<string, List<List<CodeColor.Token>>> colored = [];
+    private string? selected;
+    private (string NodeId, TrailSite Site)? pending;
+    private readonly Dictionary<string, string> messages = [];
+    private (string NodeId, TrailSite Site, List<DefinitionTarget> Targets, string Reason)? choosing;
+    private (string NodeId, int Line)? flash;
+    private string? scrollTo;
+    private string? focusTo;
+    private bool renaming;
+    private bool confirmDelete;
+    private string newName = "";
+    private IJSObjectReference? module;
+    private readonly CancellationTokenSource cts_ = new();
+
+    protected override void OnParametersSet()
+    {
+        var key = $"{Target}|{TrailId}";
+        if (key == loadedFor && (Graph is null || ReferenceEquals(Graph, lastGraph)))
+        {
+            return;
+        }
+        lastGraph = Graph;
+        loadedFor = key;
+        try
+        {
+            var config = Workspace.LoadConfig(Target);
+            root = config.Root;
+            language = config.Language;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or System.Text.Json.JsonException)
+        {
+            root = Graph?.RootDirectory ?? "";
+            language = Graph?.Language ?? "cpp";
+        }
+        trails = [.. Trails.List(Target)];
+        trail = (TrailId is null ? null : trails.FirstOrDefault(t => t.Id == TrailId)) ?? trails.FirstOrDefault();
+        choosing = null;
+        pending = null;
+        messages.Clear();
+        renaming = false;
+        confirmDelete = false;
+        Locate();
+        selected ??= trail?.Root.Id;
+        if (trail is not null && trail.Find(selected!) is null)
+        {
+            selected = trail.Root.Id;
+        }
+    }
+
+    private TraceGraph? lastGraph;
+
+    // 지금 코드에서 노드마다 본문을 다시 찾는다(파일은 이번 한 번에 한 번만 읽는다)
+    private void Locate()
+    {
+        bodies.Clear();
+        colored.Clear();
+        if (trail is null)
+        {
+            return;
+        }
+        var finder = Trails.Resolver(Target);
+        if (finder is null)
+        {
+            return;
+        }
+        var cache = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+        string[] Read(string path) => cache.TryGetValue(path, out var l) ? l : cache[path] = File.Exists(path) ? File.ReadAllLines(path) : [];
+        foreach (var n in trail.Nodes)
+        {
+            var body = TrailLocator.Locate(n, root, finder, Read);
+            bodies[n.Id] = body;
+            if (body.Lines.Count > 0)
+            {
+                colored[n.Id] = CodeColor.Lines(body.Lines, language);
+            }
+        }
+    }
+
+    private void Reload()
+    {
+        loadedFor = null;
+        OnParametersSet();
+    }
+
+    private async Task OnPick(ChangeEventArgs e)
+    {
+        selected = null;
+        await TrailIdChanged.InvokeAsync(e.Value?.ToString());
+        loadedFor = null;
+        TrailId = e.Value?.ToString();
+        OnParametersSet();
+    }
+
+    private void StartRename()
+    {
+        newName = trail?.Name ?? "";
+        renaming = true;
+    }
+
+    private void OnRenameKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+        {
+            Rename();
+        }
+        else if (e.Key == "Escape")
+        {
+            renaming = false;
+        }
+    }
+
+    private void Rename()
+    {
+        if (trail is not null && newName.Trim().Length > 0)
+        {
+            Apply(t => t.Rename(newName));
+        }
+        renaming = false;
+    }
+
+    private async Task DeleteTrail()
+    {
+        if (trail is null)
+        {
+            return;
+        }
+        Trails.Delete(Target, trail.Id);
+        confirmDelete = false;
+        selected = null;
+        await TrailIdChanged.InvokeAsync(null);
+        TrailId = null;
+        loadedFor = null;
+        OnParametersSet();
+    }
+
+    // 파일에서 읽어 고치고 저장한 뒤 화면을 다시 맞춘다
+    private void Apply(Action<Trail> change)
+    {
+        if (trail is null)
+        {
+            return;
+        }
+        var updated = Trails.Update(Target, trail.Id, change);
+        if (updated is null)
+        {
+            messages[trail.Root.Id] = "트레일 파일이 없습니다(다른 탭에서 지웠을 수 있음).";
+            return;
+        }
+        trail = updated;
+        trails = [.. Trails.List(Target)];
+        Locate();
+    }
+
+    // ---- 노드 그리기 ----
+
+    private RenderFragment RenderNode(TrailNode node) => __builder =>
+    {
+        var body = bodies.GetValueOrDefault(node.Id);
+        var children = trail!.ChildrenOf(node.Id);
+        var number = trail.NumberOf(node);
+        var parent = trail.ParentOf(node);
+        var isSel = selected == node.Id;
+        <div class="trail-node" id="tn-@node.Id">
+            <div class="trail-head @(isSel ? "selected" : "")" tabindex="0" role="treeitem" aria-selected="@(isSel ? "true" : "false")"
+                 aria-expanded="@(children.Count > 0 ? (node.Collapsed ? "false" : "true") : null)"
+                 @onclick="() => selected = node.Id" @onkeydown="e => OnHeadKey(e, node)">
+                <span class="twisty" aria-hidden="true" @onclick="() => ToggleCollapse(node)" @onclick:stopPropagation="true">@(node.Collapsed ? "▸" : "▾")</span>
+                @if (number > 0)
+                {
+                    <span class="trail-num" title="부모 본문의 @(number)번 자리에서 따라옴">@TrailText.Circled(number)</span>
+                }
+                <span class="fname">@node.Name</span>
+                @if (KindText(node.Kind) is { } kind)
+                {
+                    <span class="badge">@kind</span>
+                }
+                @if (body is not null)
+                {
+                    <span class="loc">@node.File:@(body.StartLine > 0 ? body.StartLine : node.StartLine)</span>
+                    @switch (body.State)
+                    {
+                        case TrailState.Changed:
+                            <span class="badge warn" title="이 노드를 붙일 때와 본문이 다릅니다(공백·주석 차이는 무시)">바뀜</span>
+                            <button class="link trail-accept" title="지금 코드를 기준으로 삼기(바뀜 표시 지우기)" @onclick="() => Accept(node)" @onclick:stopPropagation="true">지금 코드로</button>
+                            break;
+                        case TrailState.Moved:
+                            <span class="badge" title="본문은 같고 자리(줄)만 옮겨졌습니다">옮겨짐</span>
+                            break;
+                        case TrailState.Missing:
+                            <span class="badge warn" title="@body.Reason">찾지 못함</span>
+                            break;
+                        case TrailState.External:
+                            <span class="badge">외부 정의</span>
+                            break;
+                    }
+                }
+                @if (node.Guess)
+                {
+                    <span class="badge guess" title="분석기가 소스 텍스트로 추정한 연결에서 고른 노드">@node.Via</span>
+                }
+                <span class="trail-tools">
+                    @if (!node.External && body is { StartLine: > 0 })
+                    {
+                        var openLine = body.StartLine;
+                        <button class="link" title="편집기에서 열기" @onclick="() => OnOpen.InvokeAsync((node.File, openLine))" @onclick:stopPropagation="true">열기</button>
+                    }
+                    @if (parent is not null)
+                    {
+                        <button class="link" title="형제 중 앞으로" aria-label="앞으로" @onclick="() => MoveNode(node, -1)" @onclick:stopPropagation="true">▲</button>
+                        <button class="link" title="형제 중 뒤로" aria-label="뒤로" @onclick="() => MoveNode(node, 1)" @onclick:stopPropagation="true">▼</button>
+                        <button class="link close trail-remove" title="이 노드와 그 아래를 트레일에서 지우기" @onclick="() => RemoveNode(node)" @onclick:stopPropagation="true">✕</button>
+                    }
+                </span>
+            </div>
+            @if (parent is not null && node.Site is { } site)
+            {
+                var siteLine = SiteLine(parent, site);
+                <div class="trail-from">
+                    <button class="link trail-back" title="부모 본문에서 누른 자리로" @onclick="() => JumpToSite(parent, siteLine)">
+                        ↑ @parent.ShortName 의 @(siteLine)번째 줄 <span class="mono">@site.Text</span>
+                    </button>
+                </div>
+            }
+            @if (!node.Collapsed)
+            {
+                @if (body is null)
+                {
+                    <div class="note warn">정의 찾기를 쓸 수 없어 본문을 보이지 못합니다(대상 설정 확인).</div>
+                }
+                else if (body.State == TrailState.External)
+                {
+                    <div class="note">외부 정의(분석 범위 밖): <span class="mono">@node.File@(node.NameLine > 0 ? $":{node.NameLine}" : "")</span> · 따라가지 않습니다.</div>
+                }
+                else if (body.State == TrailState.Missing)
+                {
+                    <div class="note warn">지금 코드에서 찾지 못했습니다: @body.Reason. 노드는 지우지 않고 남깁니다.</div>
+                }
+                else
+                {
+                    @RenderBody(node, body)
+                }
+                @if (pending is { } p && p.NodeId == node.Id)
+                {
+                    <div class="note trail-pending">@p.Site.Text 의 정의 찾는 중…@(Trails.IsReady(Target) ? "" : " (처음에는 정의 찾기 시작에 시간이 걸립니다)")</div>
+                }
+                @if (messages.TryGetValue(node.Id, out var msg))
+                {
+                    <div class="note warn trail-msg">@msg</div>
+                }
+                @if (choosing is { } ch && ch.NodeId == node.Id)
+                {
+                    <div class="trail-candidates" role="dialog" aria-label="정의 후보 고르기">
+                        <div class="frame-head"><b>@ch.Site.Text</b> 의 정의 후보 @(ch.Targets.Count)개 — @(ch.Targets.Count > 1 ? "하나로 정하지 않았습니다" : "확실하지 않습니다"). 따라갈 것을 고르세요.
+                            <button class="link close" @onclick="() => choosing = null">✕ 취소</button>
+                        </div>
+                        @if (ch.Reason.Length > 0)
+                        {
+                            <div class="note">@ch.Reason</div>
+                        }
+                        @foreach (var t in ch.Targets)
+                        {
+                            var pick = t;
+                            <button class="trail-candidate" @onclick="() => AttachChosen(node, ch.Site, pick)">
+                                <span class="mono">@t.Name</span>
+                                <span class="loc">@t.File@(t.StartLine > 0 ? $":{t.StartLine}" : "")</span>
+                                <span class="badge @(t.Guess ? "guess" : "")">@t.Via</span>
+                                @if (t.External)
+                                {
+                                    <span class="badge">외부</span>
+                                }
+                                else if (!t.HasBody)
+                                {
+                                    <span class="badge">선언만</span>
+                                }
+                            </button>
+                        }
+                    </div>
+                }
+                @if (children.Count > 0)
+                {
+                    <div class="trail-children" role="group">
+                        @foreach (var c in children)
+                        {
+                            @RenderNode(c)
+                        }
+                    </div>
+                }
+            }
+        </div>
+    };
+
+    private RenderFragment RenderBody(TrailNode node, TrailBody body) => __builder =>
+    {
+        var lines = colored.GetValueOrDefault(node.Id) ?? [];
+        // 이 노드 본문에서 자식을 붙인 자리: (줄, 열) → 번호들
+        var marks = new Dictionary<(int, int), List<(int Number, TrailNode Child)>>();
+        var kids = trail!.ChildrenOf(node.Id);
+        for (var k = 0; k < kids.Count; k++)
+        {
+            if (kids[k].Site is { } s)
+            {
+                var at = (body.StartLine + s.Offset, s.Column);
+                (marks.TryGetValue(at, out var list) ? list : marks[at] = []).Add((k + 1, kids[k]));
+            }
+        }
+        <div class="code trail-code">
+            @for (var i = 0; i < lines.Count; i++)
+            {
+                var lineNo = body.StartLine + i;
+                var isFlash = flash is { } f && f.NodeId == node.Id && f.Line == lineNo;
+                var hasMark = marks.Keys.Any(m => m.Item1 == lineNo);
+                <div class="line @(hasMark ? "trail-site" : "") @(isFlash ? "open" : "")" id="tl-@node.Id-@lineNo">
+                    <span class="ln" title="편집기에서 이 줄 열기" @onclick="() => OnOpen.InvokeAsync((node.File, lineNo))">@lineNo</span><span class="src">@RenderLine(node, lineNo, lines[i], marks)</span>
+                </div>
+            }
+            @if (body.EndLine - body.StartLine + 1 > lines.Count)
+            {
+                <div class="note">… 길어서 잘림 (@node.File:@body.EndLine 까지)</div>
+            }
+        </div>
+    };
+
+    // 한 줄: 문법 색칠은 그대로 두고, 보통 글자(Plain) 안의 이름만 누를 수 있게 나눈다. 열 위치는 원래 글자 기준.
+    private RenderFragment RenderLine(TrailNode node, int lineNo, List<CodeColor.Token> tokens,
+                                      Dictionary<(int, int), List<(int Number, TrailNode Child)>> marks) => __builder =>
+    {
+        var col = 0;
+        foreach (var t in tokens)
+        {
+            if (t.Kind != CodeColor.Kind.Plain)
+            {
+                <span class="tk-@(t.Kind.ToString().ToLowerInvariant())">@t.Text</span>
+                col += t.Text.Length;
+                continue;
+            }
+            var pos = 0;
+            foreach (var (c, word) in TrailText.Identifiers(t.Text))
+            {
+                if (c > pos)
+                {
+                    @t.Text[pos..c]
+                }
+                var column = col + c;
+                var w = word;
+                var isPending = pending is { } p && p.NodeId == node.Id && p.Site.Offset == lineNo - bodies[node.Id].StartLine && p.Site.Column == column;
+                <span class="tid @(isPending ? "pending" : "")" role="button" tabindex="0" title="@w 의 정의를 자식으로 붙이기"
+                      @onclick="() => Follow(node, lineNo, column, w)" @onkeydown="e => OnIdKey(e, node, lineNo, column, w)">@w</span>
+                @if (marks.TryGetValue((lineNo, column), out var here))
+                {
+                    @foreach (var (num, child) in here)
+                    {
+                        var target = child;
+                        <sup class="trail-badge" role="button" tabindex="0" title="@target.Name 으로 (@(num)번 자식)"
+                             @onclick="() => Navigate(target)" @onkeydown="e => OnBadgeKey(e, target)">@TrailText.Circled(num)</sup>
+                    }
+                }
+                pos = c + word.Length;
+            }
+            if (pos < t.Text.Length)
+            {
+                @t.Text[pos..]
+            }
+            col += t.Text.Length;
+        }
+    };
+
+    private static string? KindText(DefinitionKind kind) => kind switch
+    {
+        DefinitionKind.Type => "형식",
+        DefinitionKind.Field => "필드",
+        DefinitionKind.Variable => "변수",
+        DefinitionKind.Constructor => "생성자",
+        DefinitionKind.Other => "기타",
+        _ => null,
+    };
+
+    private int SiteLine(TrailNode parent, TrailSite site) =>
+        bodies.TryGetValue(parent.Id, out var b) && b.StartLine > 0 ? b.StartLine + site.Offset : site.Line;
+
+    // ---- 동작 ----
+
+    private async Task Follow(TrailNode node, int lineNo, int column, string word)
+    {
+        if (trail is null || pending is not null || !bodies.TryGetValue(node.Id, out var body) || body.StartLine <= 0)
+        {
+            return;
+        }
+        selected = node.Id;
+        messages.Remove(node.Id);
+        choosing = null;
+        var site = new TrailSite { Offset = lineNo - body.StartLine, Line = lineNo, Column = column, Text = word };
+        // 이미 붙인 자리면 새로 묻지 않고 그 자식으로
+        if (trail.ChildAt(node.Id, site) is { } existing)
+        {
+            Navigate(existing);
+            return;
+        }
+        pending = (node.Id, site);
+        StateHasChanged();
+        DefinitionResult result;
+        try
+        {
+            result = await Trails.ResolveAsync(Target, node.File, lineNo, column, cts_.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        finally
+        {
+            pending = null;
+        }
+        var finder = Trails.Resolver(Target);
+        var targets = finder is null ? [.. result.Targets]
+            : TrailLinks.Merge(result, Graph, node, lineNo, root, finder, p => File.Exists(p) ? File.ReadAllLines(p) : []);
+        if (targets.Count == 0)
+        {
+            messages[node.Id] = result.Status == DefinitionStatus.Failed
+                ? $"{word}: 정의 찾기 실패 — {result.Reason}"
+                : $"{word}: {(result.Reason.Length > 0 ? result.Reason : "정의를 찾지 못함")}";
+            return;
+        }
+        // 확실한 정의 하나면 바로 붙이고, 여럿이거나 추정(이름으로 찾음·분석기 추정 연결)이면 사람이 고른다
+        if (targets.Count == 1 && !targets[0].Guess)
+        {
+            AttachChosen(node, site, targets[0]);
+            return;
+        }
+        choosing = (node.Id, site, targets, result.Reason);
+    }
+
+    private void AttachChosen(TrailNode parent, TrailSite site, DefinitionTarget target)
+    {
+        choosing = null;
+        string? attached = null;
+        Apply(t => attached = t.Attach(parent.Id, site, target).Node.Id);
+        if (attached is not null && trail?.Find(attached) is { } node)
+        {
+            Navigate(node);
+        }
+    }
+
+    // 노드로 이동: 조상이 접혀 있으면 펴고, 그 노드로 스크롤·포커스
+    private void Navigate(TrailNode node)
+    {
+        if (trail is null)
+        {
+            return;
+        }
+        var folded = trail.PathTo(node.Id).SkipLast(1).Where(n => n.Collapsed).Select(n => n.Id).ToList();
+        if (folded.Count > 0)
+        {
+            Apply(t =>
+            {
+                foreach (var id in folded)
+                {
+                    if (t.Find(id) is { } n)
+                    {
+                        n.Collapsed = false;
+                    }
+                }
+            });
+        }
+        selected = node.Id;
+        scrollTo = $"#tn-{node.Id}";
+        focusTo = $"#tn-{node.Id} > .trail-head";
+    }
+
+    private void JumpToSite(TrailNode parent, int line)
+    {
+        selected = parent.Id;
+        if (parent.Collapsed)
+        {
+            Apply(t => t.Find(parent.Id)!.Collapsed = false);
+        }
+        flash = (parent.Id, line);
+        scrollTo = $"#tl-{parent.Id}-{line}";
+    }
+
+    private void ToggleCollapse(TrailNode node)
+    {
+        var id = node.Id;
+        Apply(t =>
+        {
+            if (t.Find(id) is { } n)
+            {
+                n.Collapsed = !n.Collapsed;
+            }
+        });
+    }
+
+    private void Accept(TrailNode node)
+    {
+        if (bodies.TryGetValue(node.Id, out var body))
+        {
+            Apply(t => t.Find(node.Id)?.Accept(body));
+        }
+    }
+
+    private void MoveNode(TrailNode node, int delta) => Apply(t => t.Move(node.Id, delta));
+
+    private void RemoveNode(TrailNode node)
+    {
+        var parentId = node.ParentId;
+        Apply(t => t.Remove(node.Id));
+        selected = parentId;
+    }
+
+    private void OnHeadKey(KeyboardEventArgs e, TrailNode node)
+    {
+        if (trail is null)
+        {
+            return;
+        }
+        var children = trail.ChildrenOf(node.Id);
+        TrailNode? go = null;
+        switch (e.Key)
+        {
+            case "ArrowLeft":
+                go = trail.ParentOf(node);
+                break;
+            case "ArrowRight" when children.Count > 0:
+                if (node.Collapsed)
+                {
+                    ToggleCollapse(node);
+                }
+                else
+                {
+                    go = children[0];
+                }
+                break;
+            case "ArrowUp" or "ArrowDown" when node.ParentId is not null:
+                var siblings = trail.ChildrenOf(node.ParentId);
+                var at = siblings.FindIndex(n => n.Id == node.Id) + (e.Key == "ArrowUp" ? -1 : 1);
+                go = at >= 0 && at < siblings.Count ? siblings[at] : null;
+                break;
+            case "Enter" or " ":
+                ToggleCollapse(node);
+                break;
+        }
+        if (go is not null)
+        {
+            Navigate(go);
+        }
+    }
+
+    private async Task OnIdKey(KeyboardEventArgs e, TrailNode node, int line, int column, string word)
+    {
+        if (e.Key == "Enter")
+        {
+            await Follow(node, line, column, word);
+        }
+    }
+
+    private void OnBadgeKey(KeyboardEventArgs e, TrailNode child)
+    {
+        if (e.Key is "Enter" or " ")
+        {
+            Navigate(child);
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (scrollTo is null && focusTo is null)
+        {
+            return;
+        }
+        module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/graph.js");
+        if (scrollTo is { } s)
+        {
+            scrollTo = null;
+            await module.InvokeVoidAsync("scrollToSelector", s);
+        }
+        if (focusTo is { } f)
+        {
+            focusTo = null;
+            await module.InvokeVoidAsync("focusSelector", f);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await cts_.CancelAsync();
+        cts_.Dispose();
+        if (module is not null)
+        {
+            try
+            {
+                await module.DisposeAsync();
+            }
+            catch (JSDisconnectedException)
+            {
+            }
+        }
+    }
+}

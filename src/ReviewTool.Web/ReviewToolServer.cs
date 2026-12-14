@@ -36,6 +36,7 @@ public static class ReviewToolServer
         builder.Services.AddSingleton<TraceWorkspace>();
         builder.Services.AddSingleton<EditorLauncher>();
         builder.Services.AddSingleton<AiAssistant>();
+        builder.Services.AddSingleton<TrailService>();
 
         var app = builder.Build();
 

@@ -102,7 +102,7 @@ public static class FlowSummary
         foreach (var i in result.Items)
         {
             var caller = graph.Nodes[i.CallerId];
-            sb.Append(new string(' ', i.Depth * 2)).Append("- [").Append(string.Join(", ", i.Tags)).Append("] ")
+            sb.Append(' ', i.Depth * 2).Append("- [").Append(string.Join(", ", i.Tags)).Append("] ")
               .Append(i.CalleeId.Length > 0 ? graph.Nodes[i.CalleeId].Name : $"{caller.Name} 본문")
               .Append("  (").Append(caller.File).Append(':').Append(i.Line).Append(')');
             if (i.LineText.Length > 0)

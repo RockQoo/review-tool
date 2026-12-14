@@ -98,7 +98,7 @@ public static class ShareReport
                     foreach (var i in summary.Items)
                     {
                         var caller = graph.Nodes[i.CallerId];
-                        sb.Append(new string(' ', Math.Min(i.Depth, 8) * 2)).Append("- [").Append(string.Join(", ", i.Tags)).Append("] ")
+                        sb.Append(' ', Math.Min(i.Depth, 8) * 2).Append("- [").Append(string.Join(", ", i.Tags)).Append("] ")
                           .Append(i.CalleeId.Length > 0 ? graph.Nodes[i.CalleeId].Name : $"{caller.Name} 본문")
                           .Append("  (").Append(caller.File).Append(':').Append(i.Line).Append(')');
                         if (options.IncludeSource && i.LineText.Length > 0)

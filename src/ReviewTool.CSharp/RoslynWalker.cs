@@ -295,7 +295,7 @@ internal sealed class RoslynWalker(TargetConfig config, TraceGraph graph, Projec
         return type.Length > 0 ? type + "::" + name : name;
     }
 
-    private static string TypePath(INamedTypeSymbol? type)
+    internal static string TypePath(INamedTypeSymbol? type)
     {
         if (type is null)
         {

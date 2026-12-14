@@ -6,6 +6,7 @@
 @inject TraceWorkspace Workspace
 @inject IJSRuntime JS
 @inject EditorLauncher Editors
+@inject TrailService Trails
 
 <PageTitle>review-tool</PageTitle>
 
@@ -54,7 +55,7 @@
             {
                 <button class="icon @(viewMode == mode ? "on" : "")" title="@title" aria-label="@title"
                         aria-pressed="@(viewMode == mode ? "true" : "false")" @onclick="() => SetViewMode(mode)">
-                    <span class="ico" style="--icon: url('lib/lucide/@(icon).svg')"></span>
+                    <span class="ico" style="--icon: url('@IconUrl(icon)')"></span>
                 </button>
             }
         </span>
@@ -314,10 +315,15 @@
                     @foreach (var fn in found)
                     {
                         var fid = fn.Id;
-                        <button class="entry fn-result" title="@fn.Name — 누르면 진입점부터 이 함수까지" @onclick="() => OpenFunction(fid)">
-                            <span class="label mono">@ShortName(fn.Name)</span>
-                            <span class="sub">@fn.File:@fn.StartLine</span>
-                        </button>
+                        <div class="fn-row">
+                            <button class="entry fn-result" title="@fn.Name — 누르면 진입점부터 이 함수까지" @onclick="() => OpenFunction(fid)">
+                                <span class="label mono">@ShortName(fn.Name)</span>
+                                <span class="sub">@fn.File:@fn.StartLine</span>
+                            </button>
+                            <button class="link trail-start" title="이 함수에서 트레일 시작" aria-label="@fn.Name 에서 트레일 시작" @onclick="() => StartTrail(fid)">
+                                <span class="ico" style="--icon: url('img/trail.svg')"></span>
+                            </button>
+                        </div>
                     }
                     @if (found.Count == 0)
                     {
@@ -336,6 +342,11 @@
                 {
                     <SystemMapView Graph="graph" Index="index" Mode="@viewMode" EntryNodeId="@selectedEntry?.NodeId"
                                    OnOpen="OpenFlowPath" OnSelectEntry="SelectEntryFromMap" />
+                }
+                else if (viewMode == "trail")
+                {
+                    <div class="view-title">트레일 · <b>@target</b></div>
+                    <TrailView Target="@(target ?? "")" Graph="graph" @bind-TrailId="trailId" OnOpen="p => OpenInEditor(p.File, p.Line)" />
                 }
                 else if (viewMode == "checks")
                 {
@@ -457,7 +468,7 @@
                 }
                 @if (stack.Count > 0)
                 {
-                    <FlowTools Graph="graph" Path="stack" ChangedFiles="ChangedFiles" />
+                    <FlowTools Graph="graph" Path="stack" ChangedFiles="ChangedFiles" OnToTrail="StackToTrail" />
                 }
                 @if (stack.Count == 0)
                 {
@@ -486,6 +497,13 @@
                                 var openLineNo = node.StartLine;
                                 <button class="link icon-btn" title="편집기에서 열기" @onclick="() => OpenInEditor(openFile, openLineNo)">
                                     <span class="ico" style="--icon: url('lib/lucide/square-arrow-out-up-right.svg')"></span> 열기
+                                </button>
+                            }
+                            @if (node.Kind != NodeKind.External)
+                            {
+                                var trailFrom = stack[i];
+                                <button class="link icon-btn frame-trail" title="이 함수에서 트레일 시작(본문의 이름을 눌러 정의를 자식으로 붙여 가며 읽기)" @onclick="() => StartTrail(trailFrom)">
+                                    <span class="ico" style="--icon: url('img/trail.svg')"></span> 트레일
                                 </button>
                             }
                             @if (BaselineChange(node) is not null)
@@ -704,17 +722,21 @@
         ("map", "map", "전체 흐름도 (프로세스 × 클래스)"),
         ("classes", "boxes", "클래스 다이어그램"),
         ("checks", "shield-alert", "점검 규칙 (락 안 I/O, 레인·작업 단위 밖 접근, 차감 뒤 지급, 의존)"),
+        ("trail", "img/trail.svg", "트레일 (읽으며 고른 길을 트리로: 이름을 누르면 정의가 자식으로)"),
     ];
+
+    // lucide 이름 또는 wwwroot 기준 경로(직접 그린 아이콘)
+    private static string IconUrl(string icon) => icon.Contains('/') ? icon : $"lib/lucide/{icon}.svg";
 
     // 칸 배치: 그림이 큰 보기는 위아래(wide), 나머지는 세 칸
     private string LayoutMode => viewMode switch
     {
-        "graph" => "graph",
+        "graph" or "trail" => "graph",
         "wide" or "map" or "classes" => "wide",
         _ => "tree",
     };
 
-    private bool NeedsEntry => viewMode is not ("map" or "classes" or "checks");
+    private bool NeedsEntry => viewMode is not ("map" or "classes" or "checks" or "trail");
 
     // 여정·요약·지도에서 고른 경로를 코드 스택으로(고른 진입점은 그대로 둔다)
     private void OpenFlowPath(IReadOnlyList<string> path)
@@ -1218,6 +1240,7 @@
     private void OnTargetChanged(ChangeEventArgs e)
     {
         target = e.Value?.ToString();
+        trailId = null;
         selectedEntry = null;
         history.Clear();
         historyIndex = -1;
@@ -2047,6 +2070,60 @@
         {
             expanded.Add(selectedEntry.NodeId);
         }
+    }
+
+    // ---- 트레일(8단계) ----
+
+    private string? trailId;
+
+    // 분석 결과의 함수에서 트레일을 새로 만들고 트레일 보기로
+    private async Task StartTrail(string nodeId)
+    {
+        if (target is null || graph is null || !graph.Nodes.TryGetValue(nodeId, out var node) || node.Kind == NodeKind.External)
+        {
+            return;
+        }
+        var trail = Trail.Start(TrailSource.FromNode(node));
+        Trails.Save(target, trail);
+        trailId = trail.Id;
+        notice = $"트레일 시작: {trail.Name}";
+        await SetViewMode("trail");
+    }
+
+    // 코드 스택 경로(진입점 → 이 함수)를 한 줄기 트레일로. 각 단계의 누른 자리 = 앞 함수 본문의 첫 호출 위치.
+    private async Task StackToTrail()
+    {
+        if (target is null || graph is null || index is null || stack.Count == 0)
+        {
+            return;
+        }
+        var steps = new List<(DefinitionTarget Target, TrailSite? Site)>();
+        for (var i = 0; i < stack.Count; i++)
+        {
+            var node = graph.Nodes[stack[i]];
+            TrailSite? site = null;
+            if (i > 0)
+            {
+                var parent = graph.Nodes[stack[i - 1]];
+                var call = index.ChildrenOf(stack[i - 1]).Where(e => e.To == stack[i]).SelectMany(e => e.CallSites)
+                    .OrderBy(c => c.Line).ThenBy(c => c.Column).FirstOrDefault();
+                var lineText = call is null ? "" : parent.Code.Split('\n').ElementAtOrDefault(call.Line - parent.StartLine) ?? "";
+                var word = call is null ? "" : TrailText.Identifiers(lineText).FirstOrDefault(w => w.Column == call.Column).Text ?? "";
+                site = new TrailSite
+                {
+                    Offset = call is null ? 0 : call.Line - parent.StartLine,
+                    Line = call?.Line ?? parent.StartLine,
+                    Column = call?.Column ?? 0,
+                    Text = word.Length > 0 ? word : TrailText.LastSegment(node.Name),
+                };
+            }
+            steps.Add((TrailSource.FromNode(node), site));
+        }
+        var trail = Trail.FromPath(steps);
+        Trails.Save(target, trail);
+        trailId = trail.Id;
+        notice = $"코드 스택 {stack.Count}단계를 트레일로: {trail.Name}";
+        await SetViewMode("trail");
     }
 
     // ---- 코드 스택 ----
