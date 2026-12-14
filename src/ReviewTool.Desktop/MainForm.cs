@@ -48,6 +48,12 @@ internal sealed class MainForm : Form
             Process.Start(new ProcessStartInfo(_address) { UseShellExecute = true });
             return;
         }
+        HookAndNavigate();
+    }
+
+    // 새 창·밖 주소는 기본 브라우저로 보내고, 창 제목을 화면 제목에 맞춘 뒤 화면을 연다
+    private void HookAndNavigate()
+    {
         _view.CoreWebView2.NewWindowRequested += (_, e) =>
         {
             e.Handled = true;

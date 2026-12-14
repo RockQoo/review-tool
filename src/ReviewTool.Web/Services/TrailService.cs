@@ -88,12 +88,7 @@ public sealed class TrailService : IAsyncDisposable
     // 범위 찾기(소스 텍스트만, 언어 서버를 띄우지 않는다)에도 같은 객체를 쓴다
     public IDefinitionResolver? Resolver(string target)
     {
-        TargetConfig config;
-        try
-        {
-            config = _workspace.LoadConfig(target);
-        }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or System.Text.Json.JsonException)
+        if (TryLoadConfig(target) is not { } config)
         {
             return null;
         }
@@ -111,11 +106,7 @@ public sealed class TrailService : IAsyncDisposable
                 // 설정이 바뀌었다: 새로 만든다
                 old = cached.Resolver;
             }
-            created = config.Language switch
-            {
-                "csharp" => new RoslynDefinitionResolver(config),
-                _ => new ClangdDefinitionResolver(config, Paths(target)),
-            };
+            created = CreateResolver(config, target);
             _resolvers[target] = (hash, created);
         }
         if (old is not null)
@@ -124,6 +115,25 @@ public sealed class TrailService : IAsyncDisposable
         }
         return created;
     }
+
+    // 설정을 읽지 못하면(손으로 고치는 중 등) null
+    private TargetConfig? TryLoadConfig(string target)
+    {
+        try
+        {
+            return _workspace.LoadConfig(target);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or System.Text.Json.JsonException)
+        {
+            return null;
+        }
+    }
+
+    private IDefinitionResolver CreateResolver(TargetConfig config, string target) => config.Language switch
+    {
+        "csharp" => new RoslynDefinitionResolver(config),
+        _ => new ClangdDefinitionResolver(config, Paths(target)),
+    };
 
     public bool IsReady(string target)
     {

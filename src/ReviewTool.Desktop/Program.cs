@@ -18,26 +18,8 @@ internal static class Program
     private static Int32 Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
-        WebApplication app;
-        try
+        if (StartServer(args) is not { } app)
         {
-            // 대상 설정·분석 결과(targets/, data/)는 exe 옆(개발 중이면 저장소 루트)에 둔다.
-            // 화면 파일은 exe 안의 zip 을 사용자 폴더에 풀어 쓴다(개발 중이면 빌드 출력).
-            var web = WebAssets.Prepare();
-            app =
-                ReviewToolServer.Build(args, port: 0, root: DataRoot(), contentRoot: web.ContentRoot,
-                                       staticAssetsManifest: web.Manifest);
-            app.StartAsync().GetAwaiter().GetResult();
-        }
-        catch (Exception ex)
-        {
-            if (Array.IndexOf(args, "--self-test") >= 0)
-            {
-                Console.WriteLine("FAIL 서버 시작: " + ex);
-                return 1;
-            }
-            MessageBox.Show("화면 서버를 시작하지 못했습니다.\n\n" + ex.Message, "review-tool", MessageBoxButtons.OK,
-                            MessageBoxIcon.Error);
             return 1;
         }
         if (Array.IndexOf(args, "--self-test") >= 0)
@@ -62,6 +44,33 @@ internal static class Program
         return 0;
     }
 
+    // 화면 서버를 띄운다. 실패하면 알리고(자체 확인이면 표준 출력, 아니면 메시지 창) null
+    private static WebApplication? StartServer(string[] args)
+    {
+        try
+        {
+            // 대상 설정·분석 결과(targets/, data/)는 exe 옆(개발 중이면 저장소 루트)에 둔다.
+            // 화면 파일은 exe 안의 zip 을 사용자 폴더에 풀어 쓴다(개발 중이면 빌드 출력).
+            var web = WebAssets.Prepare();
+            var app =
+                ReviewToolServer.Build(args, port: 0, root: DataRoot(), contentRoot: web.ContentRoot,
+                                       staticAssetsManifest: web.Manifest);
+            app.StartAsync().GetAwaiter().GetResult();
+            return app;
+        }
+        catch (Exception ex)
+        {
+            if (Array.IndexOf(args, "--self-test") >= 0)
+            {
+                Console.WriteLine("FAIL 서버 시작: " + ex);
+                return null;
+            }
+            MessageBox.Show("화면 서버를 시작하지 못했습니다.\n\n" + ex.Message, "review-tool", MessageBoxButtons.OK,
+                            MessageBoxIcon.Error);
+            return null;
+        }
+    }
+
     // 자체 확인 요청 하나의 시간 제한
     private const Int32 SelfTestTimeoutSeconds = 20;
     // 화면 HTML 이 참조해야 하는 css·js 파일 수의 최소
@@ -81,10 +90,7 @@ internal static class Program
                                     "lib/lucide/shield-alert.svg", "js/graph.js" })
         {
             // 화면은 지문 붙은 이름(app.abc123.css)으로 참조할 수 있어 원래 이름으로도 확인한다
-            using var res = await http.GetAsync(path);
-            var isOk = res.IsSuccessStatusCode;
-            failed += isOk ? 0 : 1;
-            Console.WriteLine($"{(isOk ? "ok  " : "FAIL")} {(Int32)res.StatusCode} {path}");
+            failed += await IsReachableAsync(http, path, path) ? 0 : 1;
         }
         // 화면 HTML 이 실제로 참조하는 파일(지문 붙은 이름)도 전부 받아 본다
         var refs = System.Text.RegularExpressions.Regex.Matches(home, @"(?:href|src)=""(?<u>[^""#?]+\.(?:css|js))""")
@@ -92,14 +98,21 @@ internal static class Program
             .ToList();
         foreach (var path in refs)
         {
-            using var res = await http.GetAsync(path.TrimStart('/'));
-            var isOk = res.IsSuccessStatusCode;
-            failed += isOk ? 0 : 1;
-            Console.WriteLine($"{(isOk ? "ok  " : "FAIL")} {(Int32)res.StatusCode} {path} (화면이 참조)");
+            failed += await IsReachableAsync(http, path.TrimStart('/'), $"{path} (화면이 참조)") ? 0 : 1;
         }
         failed += refs.Count >= MinReferencedFiles ? 0 : 1;
         Console.WriteLine($"root {DataRoot()}");
         return failed == 0 ? 0 : 1;
+    }
+
+    // 파일 하나를 받아 결과 줄을 쓰고 성공 여부를 돌려준다
+    private static async Task<bool> IsReachableAsync(System.Net.Http.HttpClient http, string requestPath,
+                                                     string shownPath)
+    {
+        using var res = await http.GetAsync(requestPath);
+        var isOk = res.IsSuccessStatusCode;
+        Console.WriteLine($"{(isOk ? "ok  " : "FAIL")} {(Int32)res.StatusCode} {shownPath}");
+        return isOk;
     }
 
     // exe 가 있는 폴더부터 위로 ReviewTool.slnx 를 찾으면(개발 중) 저장소 루트, 아니면 exe 폴더

@@ -31,25 +31,30 @@ internal static class WebAssets
         var done = Path.Combine(dir, ".done");
         if (!File.Exists(done))
         {
-            // 다른 창이 동시에 풀어도 깨지지 않게 임시 폴더에 푼 뒤 옮긴다
-            var temp = Path.Combine(root, hash + "." + Environment.ProcessId + ".tmp");
-            if (Directory.Exists(temp))
-            {
-                Directory.Delete(temp, recursive: true);
-            }
-            ZipFile.ExtractToDirectory(zip, temp);
-            File.WriteAllText(Path.Combine(temp, ".done"), hash);
-            try
-            {
-                Directory.Move(temp, dir);
-            }
-            catch (IOException) when (File.Exists(done))
-            {
-                // 다른 프로세스가 먼저 풀었다
-                Directory.Delete(temp, recursive: true);
-            }
+            Extract(zip, root, hash, dir, done);
         }
         var manifestFiles = Directory.GetFiles(dir, "*.staticwebassets.endpoints.json");
         return new Location(dir, manifestFiles.Length > 0 ? manifestFiles[0] : null);
+    }
+
+    // 다른 창이 동시에 풀어도 깨지지 않게 임시 폴더에 푼 뒤 옮긴다
+    private static void Extract(Stream zip, string root, string hash, string dir, string done)
+    {
+        var temp = Path.Combine(root, hash + "." + Environment.ProcessId + ".tmp");
+        if (Directory.Exists(temp))
+        {
+            Directory.Delete(temp, recursive: true);
+        }
+        ZipFile.ExtractToDirectory(zip, temp);
+        File.WriteAllText(Path.Combine(temp, ".done"), hash);
+        try
+        {
+            Directory.Move(temp, dir);
+        }
+        catch (IOException) when (File.Exists(done))
+        {
+            // 다른 프로세스가 먼저 풀었다
+            Directory.Delete(temp, recursive: true);
+        }
     }
 }

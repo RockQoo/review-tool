@@ -26,7 +26,23 @@ public sealed class EditorLauncher(ILogger<EditorLauncher> logger)
         }
         var psi = new ProcessStartInfo(editor.Executable) { UseShellExecute = false, CreateNoWindow = true };
         ClearHostEnvironment(psi);
-        switch (editor.Id)
+        AddGoToArguments(psi, editor.Id, file, line);
+        try
+        {
+            Process.Start(psi)?.Dispose();
+            return null;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "편집기 실행 실패 {Editor}", editor.Name);
+            return $"{editor.Name} 실행 실패: {ex.Message}";
+        }
+    }
+
+    // 편집기마다 "이 파일의 이 줄로 가기" 인자
+    private static void AddGoToArguments(ProcessStartInfo psi, string editorId, string file, Int32 line)
+    {
+        switch (editorId)
         {
             case "vs":
                 // 열려 있는 VS 인스턴스가 있으면 거기서 연다
@@ -40,16 +56,6 @@ public sealed class EditorLauncher(ILogger<EditorLauncher> logger)
                 psi.ArgumentList.Add("--goto");
                 psi.ArgumentList.Add($"{file}:{Math.Max(1, line)}");
                 break;
-        }
-        try
-        {
-            Process.Start(psi)?.Dispose();
-            return null;
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex, "편집기 실행 실패 {Editor}", editor.Name);
-            return $"{editor.Name} 실행 실패: {ex.Message}";
         }
     }
 
@@ -70,21 +76,34 @@ public sealed class EditorLauncher(ILogger<EditorLauncher> logger)
     private static List<Editor> Detect()
     {
         var editors = new List<Editor>();
-        if (OperatingSystem.IsWindows())
+        if (OperatingSystem.IsWindows() && FindVisualStudio() is { } devenv)
         {
-            var vswhere = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
-                                       @"Microsoft Visual Studio\Installer\vswhere.exe");
-            if (File.Exists(vswhere))
-            {
-                var devenv =
-                    RunFirstLine(vswhere, "-latest", "-prerelease", "-products", "*", "-property", "productPath");
-                if (devenv.EndsWith("devenv.exe", StringComparison.OrdinalIgnoreCase) && File.Exists(devenv))
-                {
-                    editors.Add(new Editor("vs", "Visual Studio", devenv));
-                }
-            }
+            editors.Add(new Editor("vs", "Visual Studio", devenv));
         }
-        // VS Code: PATH 의 <설치>\bin\code.cmd 옆 상위 폴더의 Code.exe 를 직접 실행한다
+        if (FindVsCode() is { } exe)
+        {
+            editors.Add(new Editor("vscode", "VS Code", exe));
+        }
+        return editors;
+    }
+
+    // vswhere 로 찾은 최신 Visual Studio 의 devenv.exe
+    private static string? FindVisualStudio()
+    {
+        var vswhere = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+                                   @"Microsoft Visual Studio\Installer\vswhere.exe");
+        if (!File.Exists(vswhere))
+        {
+            return null;
+        }
+        var devenv =
+            RunFirstLine(vswhere, "-latest", "-prerelease", "-products", "*", "-property", "productPath");
+        return devenv.EndsWith("devenv.exe", StringComparison.OrdinalIgnoreCase) && File.Exists(devenv) ? devenv : null;
+    }
+
+    // VS Code: PATH 의 <설치>\bin\code.cmd 옆 상위 폴더의 Code.exe 를 직접 실행한다
+    private static string? FindVsCode()
+    {
         foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
         {
             if (dir.Length == 0 || !File.Exists(Path.Combine(dir, "code.cmd")))
@@ -94,11 +113,10 @@ public sealed class EditorLauncher(ILogger<EditorLauncher> logger)
             var exe = Path.GetFullPath(Path.Combine(dir, "..", "Code.exe"));
             if (File.Exists(exe))
             {
-                editors.Add(new Editor("vscode", "VS Code", exe));
-                break;
+                return exe;
             }
         }
-        return editors;
+        return null;
     }
 
     private static string RunFirstLine(string exe, params string[] args)

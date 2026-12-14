@@ -22,6 +22,27 @@ public static class ReviewToolServer
             // 정적 파일 목록(staticwebassets)은 실행 파일 이름으로 찾는다. 데스크톱이 이 구성을 빌려 써도 자기 것을 찾게.
             ApplicationName = System.Reflection.Assembly.GetEntryAssembly()?.GetName().Name,
         });
+        ConfigureBuilder(builder, port, root);
+
+        var app = builder.Build();
+
+        if (!app.Environment.IsDevelopment())
+        {
+            app.UseExceptionHandler("/Error", createScopeForErrors: true);
+        }
+        app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
+
+        app.UseAntiforgery();
+
+        app.MapStaticAssets(staticAssetsManifest);
+        app.MapRazorComponents<App>()
+            .AddInteractiveServerRenderMode();
+        return app;
+    }
+
+    // 로그·설정·루프백 바인딩·서비스 등록
+    private static void ConfigureBuilder(WebApplicationBuilder builder, Int32? port, string? root)
+    {
         // appsettings.json 과 같은 기본값(데스크톱은 화면 파일 폴더에서 시작해 appsettings 가 없다)
         builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
         if (root is not null)
@@ -41,21 +62,6 @@ public static class ReviewToolServer
         builder.Services.AddSingleton<EditorLauncher>();
         builder.Services.AddSingleton<AiAssistant>();
         builder.Services.AddSingleton<TrailService>();
-
-        var app = builder.Build();
-
-        if (!app.Environment.IsDevelopment())
-        {
-            app.UseExceptionHandler("/Error", createScopeForErrors: true);
-        }
-        app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
-
-        app.UseAntiforgery();
-
-        app.MapStaticAssets(staticAssetsManifest);
-        app.MapRazorComponents<App>()
-            .AddInteractiveServerRenderMode();
-        return app;
     }
 
     // 시작한 서버의 실제 주소(port 0 으로 띄웠을 때 고른 포트)
