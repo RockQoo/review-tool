@@ -43,12 +43,7 @@ internal sealed class ProjectSet
         var set = new ProjectSet();
         var parse = new CSharpParseOptions(LanguageVersion.Preview);
         var references = RuntimeReferences();
-        // 폴더 → 그 폴더의 .csproj 들. 한 폴더에 여럿이면(멀티 타기팅 변형 등) 소스를 나눌 수 없어 하나로 묶는다(참조는 합집합).
-        var projects = projectFiles.Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase)
-            .GroupBy(p => Path.GetDirectoryName(p)!, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(dirProjects => dirProjects.Key,
-                          dirProjects => dirProjects.Order(StringComparer.OrdinalIgnoreCase).ToList(),
-                          StringComparer.OrdinalIgnoreCase);
+        var projects = GroupByFolder(projectFiles);
         foreach (var (dir, sameDirProjects) in projects.Where(kv => kv.Value.Count > 1))
         {
             set.Notes.Add($"한 폴더에 .csproj 가 {sameDirProjects.Count}개라 하나로 묶어 해석함: " +
@@ -63,28 +58,40 @@ internal sealed class ProjectSet
             .Select(f => CSharpSyntaxTree.ParseText(File.ReadAllText(f), parse, path: f, cancellationToken: ct))
             .ToDictionary(t => t.FilePath, StringComparer.OrdinalIgnoreCase);
 
-        var compilations = new Dictionary<string, CSharpCompilation?>(StringComparer.OrdinalIgnoreCase);
-        CSharpCompilation? Compile(string dir, Int32 depth)
+        var builder = new CompilationBuilder(set, parse, references, projects, projectDirFiles, trees, ct);
+        foreach (var dir in projectDirFiles.Keys.OrderBy(d => d, StringComparer.OrdinalIgnoreCase))
         {
-            if (compilations.TryGetValue(dir, out var done))
+            builder.Compile(dir, 0);
+        }
+        return set;
+    }
+
+    // 폴더 → 그 폴더의 .csproj 들. 한 폴더에 여럿이면(멀티 타기팅 변형 등) 소스를 나눌 수 없어 하나로 묶는다(참조는 합집합).
+    private static Dictionary<string, List<string>> GroupByFolder(IEnumerable<string> projectFiles) =>
+        projectFiles.Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase)
+            .GroupBy(p => Path.GetDirectoryName(p)!, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(dirProjects => dirProjects.Key,
+                          dirProjects => dirProjects.Order(StringComparer.OrdinalIgnoreCase).ToList(),
+                          StringComparer.OrdinalIgnoreCase);
+
+    // 프로젝트 폴더마다 컴파일을 만든다. 참조한 프로젝트를 먼저 만들어 CompilationReference 로 넣는다.
+    private sealed class CompilationBuilder(ProjectSet set, CSharpParseOptions parse,
+                                            List<MetadataReference> references,
+                                            Dictionary<string, List<string>> projects,
+                                            Dictionary<string, List<string>> projectDirFiles,
+                                            Dictionary<string, SyntaxTree> trees, CancellationToken ct)
+    {
+        private readonly Dictionary<string, CSharpCompilation?> _compilations = new(StringComparer.OrdinalIgnoreCase);
+
+        public CSharpCompilation? Compile(string dir, Int32 depth)
+        {
+            if (_compilations.TryGetValue(dir, out var done))
             {
                 // null = 만드는 중(순환 참조)
                 return done;
             }
-            compilations[dir] = null;
-            var refs = new List<MetadataReference>(references);
-            if (depth < MaxReferenceDepth && projects.TryGetValue(dir, out var csprojs))
-            {
-                foreach (var dep in csprojs.SelectMany(ProjectReferences).Select(Path.GetDirectoryName).OfType<string>()
-                             .Distinct(StringComparer.OrdinalIgnoreCase)
-                             .Where(d => !string.Equals(d, dir, StringComparison.OrdinalIgnoreCase)))
-                {
-                    if (projects.ContainsKey(dep) && Compile(dep, depth + 1) is { } c)
-                    {
-                        refs.Add(c.ToMetadataReference());
-                    }
-                }
-            }
+            _compilations[dir] = null;
+            var refs = References(dir, depth);
             var ownTrees = (projectDirFiles.GetValueOrDefault(dir) ?? []).Select(f => trees[f]).ToList();
             var allTrees =
                 ownTrees.Append(CSharpSyntaxTree.ParseText(ImplicitUsings, parse, path: "", cancellationToken: ct))
@@ -102,14 +109,28 @@ internal sealed class ProjectSet
                 set.Trees.Add(t);
             }
             set.Compilations.Add(compilation);
-            compilations[dir] = compilation;
+            _compilations[dir] = compilation;
             return compilation;
         }
-        foreach (var dir in projectDirFiles.Keys.OrderBy(d => d, StringComparer.OrdinalIgnoreCase))
+
+        // 런타임 어셈블리 + 이 폴더 .csproj 가 참조하는 프로젝트의 컴파일(깊이 상한까지)
+        private List<MetadataReference> References(string dir, Int32 depth)
         {
-            Compile(dir, 0);
+            var refs = new List<MetadataReference>(references);
+            if (depth < MaxReferenceDepth && projects.TryGetValue(dir, out var csprojs))
+            {
+                foreach (var dep in csprojs.SelectMany(ProjectReferences).Select(Path.GetDirectoryName).OfType<string>()
+                             .Distinct(StringComparer.OrdinalIgnoreCase)
+                             .Where(d => !string.Equals(d, dir, StringComparison.OrdinalIgnoreCase)))
+                {
+                    if (projects.ContainsKey(dep) && Compile(dep, depth + 1) is { } c)
+                    {
+                        refs.Add(c.ToMetadataReference());
+                    }
+                }
+            }
+            return refs;
         }
-        return set;
     }
 
     private static string? Owner(string file, IEnumerable<string> projectDirs) =>

@@ -121,18 +121,29 @@ public sealed class RoslynDefinitionResolver(TargetConfig config) : IDefinitionR
         }
         var model = set.Model(tree);
         var info = model.GetSymbolInfo(token.Parent, ct);
-        var symbols = info.Symbol is { } s ? [s]
-            : info.CandidateSymbols.Length > 0 ? info.CandidateSymbols.ToList()
-            : model.GetDeclaredSymbol(token.Parent, ct) is { } declared ? [declared]
-            : [];
-        symbols = symbols.Select(Normalize).Distinct(SymbolEqualityComparer.Default).ToList()!;
+        var symbols = SymbolsOf(model, info, token.Parent, ct);
         if (symbols.Count == 0)
         {
             return DefinitionResult.NotFound("이름을 풀지 못함(패키지 형식·생성 코드이거나 dynamic)");
         }
+        return DefinitionResult.Found(Targets(set, symbols, info.CandidateReason, ct));
+    }
 
+    // 이름이 가리키는 심볼(확정 하나, 아니면 후보들, 아니면 선언 자체)
+    private static List<ISymbol> SymbolsOf(SemanticModel model, SymbolInfo info, SyntaxNode node, CancellationToken ct)
+    {
+        var symbols = info.Symbol is { } s ? [s]
+            : info.CandidateSymbols.Length > 0 ? info.CandidateSymbols.ToList()
+            : model.GetDeclaredSymbol(node, ct) is { } declared ? [declared]
+            : [];
+        return symbols.Select(Normalize).Distinct(SymbolEqualityComparer.Default).ToList()!;
+    }
+
+    private List<DefinitionTarget> Targets(ProjectSet set, List<ISymbol> symbols, CandidateReason reason,
+                                           CancellationToken ct)
+    {
         var targets = new List<DefinitionTarget>();
-        var via = symbols.Count > 1 ? $"후보({info.CandidateReason})" : "정의";
+        var via = symbols.Count > 1 ? $"후보({reason})" : "정의";
         foreach (var symbol in symbols)
         {
             targets.Add(Describe(set, symbol, via, ct));
@@ -147,7 +158,7 @@ public sealed class RoslynDefinitionResolver(TargetConfig config) : IDefinitionR
                 targets.Add(Describe(set, impl, "구현", ct));
             }
         }
-        return DefinitionResult.Found(targets.DistinctBy(t => t.Key).ToList());
+        return targets.DistinctBy(t => t.Key).ToList();
     }
 
     private static ISymbol Normalize(ISymbol symbol) => symbol switch

@@ -98,15 +98,39 @@ public static class CSharpTargetDetector
             throw new DirectoryNotFoundException($"폴더가 없음: {root}");
         }
         var notes = new List<string>();
-        var config = new TargetConfig
+        var config = NewConfig(root, name);
+        ExcludeTestFolders(root, config, notes);
+        notes.Add("C# 은 Roslyn 으로 .cs 파일만 해석합니다(빌드·NuGet 복원 없음). 패키지 안의 형식은 \"외부\"로 보입니다.");
+
+        var files = SourcesInScope(root, config);
+        if (files.Count == 0)
         {
-            Name = TargetConfig.SanitizeName(name ?? Path.GetFileName(root)),
-            Root = root,
-            Language = "csharp",
-            HideCallees = [@"(^|::)ILogger\w*::", @"(^|::)Log\w*$", @"^Microsoft::Extensions::Logging::"],
-            Channels = [DefaultPacket()],
-            ExcludePatterns = ["**/bin/**", "**/obj/**", "**/*.Designer.cs"],
-        };
+            notes.Add("분석 범위에 .cs 가 없습니다. include/exclude 를 확인하세요.");
+        }
+
+        var presets = DetectPresets(root, files);
+        var chosenPresets = ChoosePresets(presets);
+        config.EntryPoints = chosenPresets.Select(d => d.Preset.ToRule()).ToList();
+        if (chosenPresets.Count == 0)
+        {
+            notes.Add("진입점 모양을 찾지 못했습니다. targets/<이름>.json 의 entryPoints 에 정규식을 직접 적어야 합니다(`(?<method>..)` 필수).");
+        }
+        return new TargetSuggestion(config, presets, notes, files.Count);
+    }
+
+    private static TargetConfig NewConfig(string root, string? name) => new()
+    {
+        Name = TargetConfig.SanitizeName(name ?? Path.GetFileName(root)),
+        Root = root,
+        Language = "csharp",
+        HideCallees = [@"(^|::)ILogger\w*::", @"(^|::)Log\w*$", @"^Microsoft::Extensions::Logging::"],
+        Channels = [DefaultPacket()],
+        ExcludePatterns = ["**/bin/**", "**/obj/**", "**/*.Designer.cs"],
+    };
+
+    // 이름이 ...Tests·tests·test 인 폴더(얕은 곳만)는 범위에서 뺀다
+    private static void ExcludeTestFolders(string root, TargetConfig config, List<string> notes)
+    {
         var tests = SourceFiles.Directories(root, maxDepth: TestScanDepth)
             .Select(d => Path.GetRelativePath(root, d).Replace('\\', '/'))
             .Where(d => d.Split('/')[^1].EndsWith("Tests", StringComparison.OrdinalIgnoreCase) ||
@@ -120,17 +144,19 @@ public static class CSharpTargetDetector
         {
             notes.Add($"테스트 폴더 {tests.Count}개는 범위에서 뺍니다: {string.Join(", ", tests.Take(MaxSamples))}");
         }
-        notes.Add("C# 은 Roslyn 으로 .cs 파일만 해석합니다(빌드·NuGet 복원 없음). 패키지 안의 형식은 \"외부\"로 보입니다.");
+    }
 
+    private static List<string> SourcesInScope(string root, TargetConfig config)
+    {
         var filter = GlobMatcher.Build(config.IncludePatterns, config.ExcludePatterns);
-        var files = SourceFiles.Enumerate(root, CSharpTraceAnalyzer.IsSource, config.ExcludePatterns)
+        return SourceFiles.Enumerate(root, CSharpTraceAnalyzer.IsSource, config.ExcludePatterns)
             .Where(f => filter(Path.GetRelativePath(root, f).Replace('\\', '/')))
             .ToList();
-        if (files.Count == 0)
-        {
-            notes.Add("분석 범위에 .cs 가 없습니다. include/exclude 를 확인하세요.");
-        }
+    }
 
+    // 미리 만든 규칙마다 걸리는 진입점 수와 예시
+    private static List<DetectedPreset> DetectPresets(string root, List<string> files)
+    {
         var rules = Presets.Select(p => p.ToRule()).ToList();
         var probe = new TargetConfig { Root = root, EntryPoints = rules, Channels = [] };
         var candidates = CSharpTraceAnalyzer.FindEntryPoints(probe, files);
@@ -154,6 +180,12 @@ public static class CSharpTargetDetector
             }
             presets.Add(new DetectedPreset(Presets[i], count, samples));
         }
+        return presets;
+    }
+
+    // 등록 코드를 직접 찾는 규칙이 걸리면 그것들, 아니면 넓은 규칙. 시작·테스트 규칙은 걸리면 따로 켠다
+    private static List<DetectedPreset> ChoosePresets(List<DetectedPreset> presets)
+    {
         var specificPresets = presets.Take(SpecificPresetCount).Where(d => d.Matches > 0).ToList();
         var chosenPresets = specificPresets.Count > 0
             ? specificPresets
@@ -163,11 +195,6 @@ public static class CSharpTargetDetector
         {
             d.IsEnabled = chosenPresets.Contains(d);
         }
-        config.EntryPoints = chosenPresets.Select(d => d.Preset.ToRule()).ToList();
-        if (chosenPresets.Count == 0)
-        {
-            notes.Add("진입점 모양을 찾지 못했습니다. targets/<이름>.json 의 entryPoints 에 정규식을 직접 적어야 합니다(`(?<method>..)` 필수).");
-        }
-        return new TargetSuggestion(config, presets, notes, files.Count);
+        return chosenPresets;
     }
 }
