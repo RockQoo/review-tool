@@ -10,14 +10,14 @@ namespace ReviewTool.Cpp.Lsp;
 // 표준 입출력으로 언어 서버와 JSON-RPC(LSP)로 대화한다. 필요한 만큼만 구현했다.
 public sealed class LspClient : IAsyncDisposable
 {
-    private readonly Process process_;
-    private readonly Stream input_;
-    private readonly Stream output_;
-    private readonly SemaphoreSlim writeLock_ = new(1, 1);
-    private readonly ConcurrentDictionary<Int64, TaskCompletionSource<JsonNode?>> pending_ = new();
-    private readonly CancellationTokenSource readerCts_ = new();
-    private readonly Task readerTask_;
-    private Int64 nextId_;
+    private readonly Process _process;
+    private readonly Stream _input;
+    private readonly Stream _output;
+    private readonly SemaphoreSlim _writeLock = new(1, 1);
+    private readonly ConcurrentDictionary<Int64, TaskCompletionSource<JsonNode?>> _pendingRequests = new();
+    private readonly CancellationTokenSource _readerCts = new();
+    private readonly Task _readerTask;
+    private Int64 _nextId;
 
     // 서버가 보내는 알림($/progress 등). 읽기 스레드에서 불린다.
     public event Action<string, JsonNode?>? Notification;
@@ -25,10 +25,10 @@ public sealed class LspClient : IAsyncDisposable
 
     private LspClient(Process process)
     {
-        process_ = process;
-        input_ = process.StandardInput.BaseStream;
-        output_ = process.StandardOutput.BaseStream;
-        readerTask_ = Task.Run(ReadLoopAsync);
+        _process = process;
+        _input = process.StandardInput.BaseStream;
+        _output = process.StandardOutput.BaseStream;
+        _readerTask = Task.Run(ReadLoopAsync);
         process.ErrorDataReceived += (_, e) =>
         {
             if (e.Data is not null)
@@ -61,13 +61,13 @@ public sealed class LspClient : IAsyncDisposable
     public async Task<JsonNode?> RequestAsync(string method, JsonNode? parameters, CancellationToken cancellationToken,
                                               TimeSpan? timeout = null)
     {
-        var id = Interlocked.Increment(ref nextId_);
+        var id = Interlocked.Increment(ref _nextId);
         var tcs = new TaskCompletionSource<JsonNode?>(TaskCreationOptions.RunContinuationsAsynchronously);
         // 시간 제한은 쓰기 대기부터 건다. 호출자 취소와 시간 초과는 구분해서 알린다:
         // 시간 초과는 함수 하나의 실패(TimeoutException)이고, 분석 전체를 멈추는 취소가 아니다.
         using var timeoutCts = new CancellationTokenSource(timeout ?? TimeSpan.FromSeconds(60));
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
-        pending_[id] = tcs;
+        _pendingRequests[id] = tcs;
         try
         {
             var message = new JsonObject
@@ -90,7 +90,7 @@ public sealed class LspClient : IAsyncDisposable
         }
         finally
         {
-            pending_.TryRemove(id, out _);
+            _pendingRequests.TryRemove(id, out _);
         }
     }
 
@@ -107,25 +107,25 @@ public sealed class LspClient : IAsyncDisposable
 
     private async Task WriteAsync(JsonNode message, CancellationToken cancellationToken)
     {
-        var body = Encoding.UTF8.GetBytes(message.ToJsonString());
-        var header = Encoding.ASCII.GetBytes($"Content-Length: {body.Length}\r\n\r\n");
+        var bodyBytes = Encoding.UTF8.GetBytes(message.ToJsonString());
+        var headerBytes = Encoding.ASCII.GetBytes($"Content-Length: {bodyBytes.Length}\r\n\r\n");
         // 취소는 잠금 대기까지만 받는다. 쓰는 도중에 끊으면 반쪽 메시지가 남아 이후 통신이 전부 깨진다.
-        await writeLock_.WaitAsync(cancellationToken);
+        await _writeLock.WaitAsync(cancellationToken);
         try
         {
-            await input_.WriteAsync(header, CancellationToken.None);
-            await input_.WriteAsync(body, CancellationToken.None);
-            await input_.FlushAsync(CancellationToken.None);
+            await _input.WriteAsync(headerBytes, CancellationToken.None);
+            await _input.WriteAsync(bodyBytes, CancellationToken.None);
+            await _input.FlushAsync(CancellationToken.None);
         }
         finally
         {
-            writeLock_.Release();
+            _writeLock.Release();
         }
     }
 
     private async Task ReadLoopAsync()
     {
-        var token = readerCts_.Token;
+        var token = _readerCts.Token;
         try
         {
             while (!token.IsCancellationRequested)
@@ -135,9 +135,9 @@ public sealed class LspClient : IAsyncDisposable
                 {
                     break;
                 }
-                var buffer = new Byte[length];
-                await output_.ReadExactlyAsync(buffer, token);
-                Dispatch(JsonNode.Parse(buffer));
+                var bodyBytes = new Byte[length];
+                await _output.ReadExactlyAsync(bodyBytes, token);
+                Dispatch(JsonNode.Parse(bodyBytes));
             }
         }
         catch (Exception) when (token.IsCancellationRequested)
@@ -148,7 +148,7 @@ public sealed class LspClient : IAsyncDisposable
         }
         finally
         {
-            foreach (var tcs in pending_.Values)
+            foreach (var tcs in _pendingRequests.Values)
             {
                 tcs.TrySetException(new IOException("언어 서버 연결이 끊김"));
             }
@@ -159,15 +159,15 @@ public sealed class LspClient : IAsyncDisposable
     {
         var length = -1;
         var line = new StringBuilder();
-        var one = new Byte[1];
+        var nextBytes = new Byte[1];
         while (true)
         {
-            var read = await output_.ReadAsync(one, token);
+            var read = await _output.ReadAsync(nextBytes, token);
             if (read == 0)
             {
                 return -1;
             }
-            var c = (char)one[0];
+            var c = (char)nextBytes[0];
             if (c == '\n')
             {
                 var text = line.ToString().TrimEnd('\r');
@@ -206,7 +206,7 @@ public sealed class LspClient : IAsyncDisposable
         {
             // 응답
             var id = idNode!.GetValue<Int64>();
-            if (pending_.TryGetValue(id, out var tcs))
+            if (_pendingRequests.TryGetValue(id, out var tcs))
             {
                 if (obj["error"] is JsonNode error)
                 {
@@ -243,14 +243,14 @@ public sealed class LspClient : IAsyncDisposable
     {
         try
         {
-            if (!process_.HasExited)
+            if (!_process.HasExited)
             {
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
                 try
                 {
                     await RequestAsync("shutdown", null, cts.Token, TimeSpan.FromSeconds(5));
                     await NotifyAsync("exit", null, cts.Token);
-                    await process_.WaitForExitAsync(cts.Token);
+                    await _process.WaitForExitAsync(cts.Token);
                 }
                 catch (Exception)
                 {
@@ -260,21 +260,21 @@ public sealed class LspClient : IAsyncDisposable
         }
         finally
         {
-            if (!process_.HasExited)
+            if (!_process.HasExited)
             {
-                process_.Kill(entireProcessTree: true);
+                _process.Kill(entireProcessTree: true);
             }
-            await readerCts_.CancelAsync();
+            await _readerCts.CancelAsync();
             try
             {
-                await readerTask_;
+                await _readerTask;
             }
             catch (Exception)
             {
             }
-            process_.Dispose();
-            readerCts_.Dispose();
-            writeLock_.Dispose();
+            _process.Dispose();
+            _readerCts.Dispose();
+            _writeLock.Dispose();
         }
     }
 }

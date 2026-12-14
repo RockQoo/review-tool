@@ -22,9 +22,9 @@ internal static class Probe
             ["position"] = new System.Text.Json.Nodes.JsonObject { ["line"] = line, ["character"] = col },
         }, CancellationToken.None);
         Console.WriteLine("definition: " + definition?.ToJsonString());
-        lock (session.StderrTail)
+        lock (session.StderrTailLines)
         {
-            foreach (var l in session.StderrTail.TakeLast(10))
+            foreach (var l in session.StderrTailLines.TakeLast(10))
             {
                 Console.Error.WriteLine("clangd: " + l);
             }

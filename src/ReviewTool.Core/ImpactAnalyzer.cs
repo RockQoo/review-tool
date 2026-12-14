@@ -4,7 +4,7 @@ namespace ReviewTool.Core;
 public static class ImpactAnalyzer
 {
     // Path: 진입점 → … → 대상
-    public sealed record ImpactedEntry(EntryPoint Entry, IReadOnlyList<string> Path);
+    public sealed record ImpactedEntry(EntryPoint Entry, IReadOnlyList<string> PathIds);
 
     public sealed record ImpactResult(string TargetId, IReadOnlyList<ImpactedEntry> Entries, Int32 CallerCount);
 
@@ -21,37 +21,38 @@ public static class ImpactAnalyzer
         var callers = new Dictionary<string, List<string>>();
         foreach (var e in graph.Edges)
         {
-            (callers.TryGetValue(e.To, out var list) ? list : callers[e.To] = []).Add(e.From);
+            (callers.TryGetValue(e.To, out var callerIds) ? callerIds : callers[e.To] = []).Add(e.From);
         }
-        var entryByNode = graph.EntryPoints.GroupBy(e => e.NodeId).ToDictionary(g => g.Key, g => g.First());
+        var nodeEntries = graph.EntryPoints.GroupBy(e => e.NodeId)
+            .ToDictionary(nodeEntryPoints => nodeEntryPoints.Key, nodeEntryPoints => nodeEntryPoints.First());
 
         // 대상에서 위로 너비 우선. next[x] = x 에서 대상 쪽으로 한 걸음 (가장 짧은 경로가 대표 경로가 된다)
-        var next = new Dictionary<string, string?> { [targetId] = null };
-        var queue = new Queue<string>();
-        queue.Enqueue(targetId);
-        var found = new List<ImpactedEntry>();
-        while (queue.Count > 0)
+        var nextIds = new Dictionary<string, string?> { [targetId] = null };
+        var pendingIds = new Queue<string>();
+        pendingIds.Enqueue(targetId);
+        var impactedEntries = new List<ImpactedEntry>();
+        while (pendingIds.Count > 0)
         {
-            var id = queue.Dequeue();
-            if (entryByNode.TryGetValue(id, out var entry))
+            var id = pendingIds.Dequeue();
+            if (nodeEntries.TryGetValue(id, out var entry))
             {
-                var path = new List<string>();
-                for (var cur = id; cur is not null; cur = next[cur])
+                var pathIds = new List<string>();
+                for (var cur = id; cur is not null; cur = nextIds[cur])
                 {
-                    path.Add(cur);
+                    pathIds.Add(cur);
                 }
-                found.Add(new ImpactedEntry(entry, path));
+                impactedEntries.Add(new ImpactedEntry(entry, pathIds));
             }
             foreach (var caller in callers.GetValueOrDefault(id) ?? [])
             {
-                if (next.TryAdd(caller, id))
+                if (nextIds.TryAdd(caller, id))
                 {
-                    queue.Enqueue(caller);
+                    pendingIds.Enqueue(caller);
                 }
             }
         }
         return new ImpactResult(targetId,
-            found.OrderBy(f => f.Entry.Group).ThenBy(f => f.Entry.Label).ToList(),
-            next.Count - 1);
+            impactedEntries.OrderBy(f => f.Entry.Group).ThenBy(f => f.Entry.Label).ToList(),
+            nextIds.Count - 1);
     }
 }

@@ -24,10 +24,10 @@ public static partial class CppTargetDetector
             "int main(...) — 설정 로딩·스레드·핸들러 등록·리스너 순서를 흐름 요약으로 본다", Kind: EntryKind.Start),
         // 단위 테스트도 흐름을 보는 진입점이다(테스트 → 라이브러리 함수). 묶음 = 테스트 묶음(Suite).
         new("gtest 테스트", @"^TEST(?:_F|_P)?\(\s*(?<class>\w+)\s*,\s*(?<method>\w+)\s*\)", ["**/*.cpp"],
-            "TEST(Suite, Name) / TEST_F / TEST_P — 테스트가 부르는 라이브러리 함수 흐름", Macro: true, Kind: EntryKind.Test),
+            "TEST(Suite, Name) / TEST_F / TEST_P — 테스트가 부르는 라이브러리 함수 흐름", IsMacro: true, Kind: EntryKind.Test),
     ];
 
-    private static readonly string[] ThirdPartyNames =
+    private static readonly string[] s_thirdPartyNames =
         ["3rd", "3rdparty", "third_party", "thirdparty", "external", "externals", "vendor", "deps", "extern"];
 
     public static TargetSuggestion Suggest(string folder, string? name = null)
@@ -58,7 +58,7 @@ public static partial class CppTargetDetector
             var tops = projects.Select(p => p.Contains('/') ? p[..p.IndexOf('/')] : "").Distinct().ToList();
             if (!tops.Contains(""))
             {
-                config.Include = tops.Select(t => t + "/**").ToList();
+                config.IncludePatterns = tops.Select(t => t + "/**").ToList();
             }
             notes.Add($"Visual Studio 프로젝트 {projects.Count}개에서 include 경로와 define 을 읽습니다.");
         }
@@ -85,15 +85,16 @@ public static partial class CppTargetDetector
         {
             var rel = Path.GetRelativePath(root, dir).Replace('\\', '/');
             var leafName = Path.GetFileName(dir).ToLowerInvariant();
-            if ((ThirdPartyNames.Contains(leafName) || BuildOutputNames.Contains(leafName)) &&
-                !config.Exclude.Any(e => rel.StartsWith(e.TrimEnd('*', '/'), StringComparison.OrdinalIgnoreCase)))
+            if ((s_thirdPartyNames.Contains(leafName) || s_buildOutputNames.Contains(leafName)) &&
+                !config.ExcludePatterns.Any(e =>
+                    rel.StartsWith(e.TrimEnd('*', '/'), StringComparison.OrdinalIgnoreCase)))
             {
-                config.Exclude.Add(rel + "/**");
+                config.ExcludePatterns.Add(rel + "/**");
             }
         }
 
-        var filter = GlobMatcher.Build(config.Include, config.Exclude);
-        var sourceCount = CompileDatabase.EnumerateSources(root, filter, config.Exclude).Count();
+        var filter = GlobMatcher.Build(config.IncludePatterns, config.ExcludePatterns);
+        var sourceCount = CompileDatabase.EnumerateSources(root, filter, config.ExcludePatterns).Count();
         if (sourceCount == 0)
         {
             notes.Add("분석 범위에 .cpp 가 없습니다. include/exclude 를 확인하세요.");
@@ -102,44 +103,47 @@ public static partial class CppTargetDetector
         // 3) 진입점 규칙: 실제로 걸리는 것을 센다
         // 규칙 네 개를 한 번의 파일 순회로 센다
         var rules = Presets.Select(p => p.ToRule()).ToList();
-        var probe = new TargetConfig { Root = root, Exclude = config.Exclude, EntryPoints = rules };
-        var all = CppTraceAnalyzer.FindEntryPoints(probe, filter);
-        var detected = new List<DetectedPreset>();
+        var probe = new TargetConfig { Root = root, ExcludePatterns = config.ExcludePatterns, EntryPoints = rules };
+        var candidates = CppTraceAnalyzer.FindEntryPoints(probe, filter);
+        var presets = new List<DetectedPreset>();
         for (var i = 0; i < Presets.Length; i++)
         {
-            var found = all.Where(f => ReferenceEquals(f.Rule, rules[i])).ToList();
-            var samples = found.Select(f => f.ClassName is null ? f.Method : $"{f.ClassName}::{f.Method}")
+            var matches = candidates.Where(f => ReferenceEquals(f.Rule, rules[i])).ToList();
+            var samples = matches.Select(f => f.ClassName is null ? f.Method : $"{f.ClassName}::{f.Method}")
                 .Distinct().Take(4).ToList();
-            detected.Add(
-                new DetectedPreset(Presets[i], found.Select(f => (f.ClassName, f.Method)).Distinct().Count(), samples));
+            presets.Add(
+                new DetectedPreset(Presets[i], matches.Select(f => (f.ClassName, f.Method)).Distinct().Count(),
+                                   samples));
         }
-        var specific = detected.Take(3).Where(d => d.Matches > 0).ToList();
-        var chosen = specific.Count > 0 ? specific : detected.Skip(3).Take(1).Where(d => d.Matches > 0).ToList();
-        chosen.AddRange(detected.Skip(4).Where(d => d.Matches > 0));
-        foreach (var d in detected)
+        var specificPresets = presets.Take(3).Where(d => d.Matches > 0).ToList();
+        var chosenPresets = specificPresets.Count > 0
+            ? specificPresets
+            : presets.Skip(3).Take(1).Where(d => d.Matches > 0).ToList();
+        chosenPresets.AddRange(presets.Skip(4).Where(d => d.Matches > 0));
+        foreach (var d in presets)
         {
-            d.Enabled = chosen.Contains(d);
+            d.IsEnabled = chosenPresets.Contains(d);
         }
-        config.EntryPoints = chosen.Select(d => d.Preset.ToRule()).ToList();
-        if (chosen.Count == 0)
+        config.EntryPoints = chosenPresets.Select(d => d.Preset.ToRule()).ToList();
+        if (chosenPresets.Count == 0)
         {
             notes.Add("패킷 핸들러 모양을 찾지 못했습니다. targets/<이름>.json 의 entryPoints 에 정규식을 직접 적어야 합니다.");
         }
 
-        return new TargetSuggestion(config, detected, notes, sourceCount);
+        return new TargetSuggestion(config, presets, notes, sourceCount);
     }
 
     public static string SanitizeName(string name) => TargetConfig.SanitizeName(name);
 
     private static bool IsThirdParty(string relativePath) =>
-        relativePath.Split('/').Any(p => ThirdPartyNames.Contains(p.ToLowerInvariant()));
+        relativePath.Split('/').Any(p => s_thirdPartyNames.Contains(p.ToLowerInvariant()));
 
     // CMake 가 만든 VS 솔루션(build/vs/*.vcxproj)은 원본 프로젝트가 아니다. 이걸 잡으면 분석 범위가 build/** 가 된다.
-    private static readonly string[] BuildOutputNames =
+    private static readonly string[] s_buildOutputNames =
         ["build", "out", "bin", "obj", "cmake-build-debug", "cmake-build-release"];
 
     private static bool IsBuildOutput(string relativePath) =>
-        relativePath.Split('/').SkipLast(1).Any(p => BuildOutputNames.Contains(p.ToLowerInvariant()));
+        relativePath.Split('/').SkipLast(1).Any(p => s_buildOutputNames.Contains(p.ToLowerInvariant()));
 
     private static void ReadCompileFlags(string path, TargetConfig config)
     {

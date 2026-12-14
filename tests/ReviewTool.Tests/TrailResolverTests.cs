@@ -17,7 +17,7 @@ public class TrailResolverTests
     }
 
     [Fact]
-    public async Task CPP_호출_형식_필드_가상_함수_외부_정의를_찾는다()
+    public async Task CPP_호출_형식_필드_가상_함수_외부_정의를_찾는다Async()
     {
         string clangd;
         try
@@ -34,26 +34,26 @@ public class TrailResolverTests
         {
             Name = "trail",
             Root = fixture,
-            Include = ["Src/**"],
+            IncludePatterns = ["Src/**"],
             Cpp = new CppOptions
             {
                 Clangd = clangd,
                 CompileFrom = "flags",
                 Standard = "c++20",
-                DetectMsvc = false,
+                ShouldDetectMsvc = false,
                 IndexTimeoutSeconds = 120
             },
         };
         var resolver = new ClangdDefinitionResolver(config, new WorkPaths(data, "trail"));
         try
         {
-            Assert.False(resolver.Ready);
+            Assert.False(resolver.IsReady);
             var game = Path.Combine(fixture, "Src", "Game.cpp");
 
             // 호출: 헤더 선언이 아니라 .cpp 정의(본문 포함)
             var (l, c) = Find(game, "unit.Heal", "Heal");
             var heal = await resolver.ResolveAsync("Src/Game.cpp", l, c, CancellationToken.None);
-            Assert.True(resolver.Ready);
+            Assert.True(resolver.IsReady);
             Assert.Equal(DefinitionStatus.Found, heal.Status);
             var h = Assert.Single(heal.Targets);
             Assert.Equal("Unit::Heal", h.Name);
@@ -92,7 +92,7 @@ public class TrailResolverTests
             (l, c) = Find(unit, "ext::Clamp", "Clamp");
             var ext =
                 Assert.Single((await resolver.ResolveAsync("Src/Unit.cpp", l, c, CancellationToken.None)).Targets);
-            Assert.True(ext.External);
+            Assert.True(ext.IsExternal);
             Assert.EndsWith(Path.Combine("Lib", "Ext.h"), ext.File);
 
             // 키워드는 정의가 없다
@@ -113,7 +113,7 @@ public class TrailResolverTests
     }
 
     [Fact]
-    public async Task CSharp_호출_형식_필드_인터페이스_구현_외부_정의를_찾는다()
+    public async Task CSharp_호출_형식_필드_인터페이스_구현_외부_정의를_찾는다Async()
     {
         var root = Directory.CreateTempSubdirectory("rt-trail-cs").FullName;
         try
@@ -184,7 +184,7 @@ public class TrailResolverTests
             // 범위 밖(런타임 어셈블리) → 외부 정의
             (l, c) = Find(file, "Console.WriteLine", "WriteLine");
             var ext = Assert.Single((await resolver.ResolveAsync("Game.cs", l, c, CancellationToken.None)).Targets);
-            Assert.True(ext.External);
+            Assert.True(ext.IsExternal);
             Assert.Equal("System::Console::WriteLine", ext.Name);
 
             // 소스 텍스트만으로 범위 찾기(언어 서버 없이)

@@ -15,7 +15,7 @@ public static partial class CodeFingerprint
     // C# 식 본문(int X() => a + b;)은 '{' 가 없으므로 '=>' 앞까지 — 본문이 시그니처에 섞이면 본문만 고쳐도 다른 함수로 보인다.
     public static string Signature(string code)
     {
-        var text = Normalize(code, keepSingleSpaces: true);
+        var text = Normalize(code, shouldKeepSingleSpaces: true);
         var brace = IndexOutsideLiterals(text, '{');
         var arrow = IndexOutsideLiterals(text, '=', next: '>');
         var end = brace < 0 ? arrow : arrow < 0 ? brace : Math.Min(brace, arrow);
@@ -23,7 +23,7 @@ public static partial class CodeFingerprint
     }
 
     // 주석 제거, 리터럴 밖 공백 정리. 식별자 사이 공백은 토큰 경계라 하나 남긴다("return x" ≠ "returnx").
-    public static string Normalize(string code, bool keepSingleSpaces = false) =>
+    public static string Normalize(string code, bool shouldKeepSingleSpaces = false) =>
         Tokens().Replace(code, m =>
         {
             if (m.Groups["lit"].Success)
@@ -33,7 +33,7 @@ public static partial class CodeFingerprint
             // 주석과 공백은 같은 취급: 앞뒤가 모두 식별자 문자일 때만 공백 하나
             var before = m.Index > 0 ? code[m.Index - 1] : ' ';
             var after = m.Index + m.Length < code.Length ? code[m.Index + m.Length] : ' ';
-            return keepSingleSpaces || (IsWord(before) && IsWord(after)) ? " " : "";
+            return shouldKeepSingleSpaces || (IsWord(before) && IsWord(after)) ? " " : "";
         }).Trim();
 
     private static bool IsWord(char c) => char.IsLetterOrDigit(c) || c == '_';

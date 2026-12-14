@@ -21,9 +21,9 @@ public static partial class FunctionBody
         var col = nameCol;
         var state = new ScanState();
         // 매개변수 목록 ')' 를 지났나
-        var sawParams = false;
+        var hasSeenParams = false;
         // 그 뒤 ':' 를 만나 생성자 초기화 목록 안인가
-        var inInitList = false;
+        var isInInitList = false;
 
         // 1) 이름 뒤에서 본문 '{' 를 찾는다. 괄호 밖의 ';' 가 먼저 나오면 선언뿐이다.
         while (line < lines.Length)
@@ -45,12 +45,12 @@ public static partial class FunctionBody
                     parenDepth--;
                     if (parenDepth == 0)
                     {
-                        sawParams = true;
+                        hasSeenParams = true;
                     }
                 }
-                else if (parenDepth == 0 && c == ':' && sawParams && !IsScope(text, col))
+                else if (parenDepth == 0 && c == ':' && hasSeenParams && !IsScope(text, col))
                 {
-                    inInitList = true;
+                    isInInitList = true;
                 }
                 else if (parenDepth == 0 && c == ';')
                 {
@@ -65,7 +65,7 @@ public static partial class FunctionBody
                         return new Span(start + 1, lines.Length, true);
                     }
                     // 초기화 목록의 a_{x} 는 '{' 바로 앞이 멤버 이름이다. 본문 '{' 앞은 ')' 나 '}'.
-                    if (inInitList && IsIdentifierEnd(PrevNonSpace(lines, line, col - 1)))
+                    if (isInInitList && IsIdentifierEnd(PrevNonSpace(lines, line, col - 1)))
                     {
                         line = endLine;
                         col = endCol;
@@ -115,7 +115,7 @@ public static partial class FunctionBody
             return null;
         }
         var inner = CommentRegex().Replace(text[(open + 1)..close], " ");
-        var result = new List<string>();
+        var paramTypes = new List<string>();
         foreach (var raw in SplitTopLevel(inner))
         {
             var p = raw;
@@ -131,16 +131,16 @@ public static partial class FunctionBody
             }
             // 끝의 식별자가 매개변수 이름이면 뗀다(타입 키워드거나 토큰이 하나뿐이면 이름이 없는 것)
             var m = TrailingName().Match(p);
-            if (m.Success && m.Groups[1].Value.Length > 0 && !TypeKeywords.Contains(m.Groups[2].Value))
+            if (m.Success && m.Groups[1].Value.Length > 0 && !s_typeKeywords.Contains(m.Groups[2].Value))
             {
                 p = m.Groups[1].Value.TrimEnd();
             }
-            result.Add(SpaceRegex().Replace(p.Replace(" &", "&").Replace(" *", "*"), " "));
+            paramTypes.Add(SpaceRegex().Replace(p.Replace(" &", "&").Replace(" *", "*"), " "));
         }
-        return result;
+        return paramTypes;
     }
 
-    private static readonly HashSet<string> TypeKeywords =
+    private static readonly HashSet<string> s_typeKeywords =
         ["int", "char", "bool", "float", "double", "long", "short", "unsigned", "signed", "void", "auto", "const",
          "volatile"];
 
@@ -272,12 +272,12 @@ public static partial class FunctionBody
     // 문자열·문자 리터럴·주석 안의 괄호를 세지 않기 위한 상태.
     private struct ScanState
     {
-        private bool inBlockComment_;
+        private bool _isInBlockComment;
 
         // 건너뛸 문자면 col 을 그 끝으로 옮기고 true.
         public bool Skip(string text, ref Int32 col)
         {
-            if (inBlockComment_)
+            if (_isInBlockComment)
             {
                 var end = text.IndexOf("*/", col, StringComparison.Ordinal);
                 if (end < 0)
@@ -287,7 +287,7 @@ public static partial class FunctionBody
                 else
                 {
                     col = end + 1;
-                    inBlockComment_ = false;
+                    _isInBlockComment = false;
                 }
                 return true;
             }
@@ -301,7 +301,7 @@ public static partial class FunctionBody
                 }
                 if (text[col + 1] == '*')
                 {
-                    inBlockComment_ = true;
+                    _isInBlockComment = true;
                     col++;
                     return true;
                 }

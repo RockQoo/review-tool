@@ -20,7 +20,7 @@
                             @onclick="() => Toggle(tag)">@tag <span class="count">@result.Items.Count(i => i.Tags.Contains(tag))</span></button>
                 }
             </span>
-            <span class="graph-info">호출 @Visible.Count()개@(result.Cut ? " (개수 제한에서 자름)" : "")</span>
+            <span class="graph-info">호출 @Visible.Count()개@(result.IsTruncated ? " (개수 제한에서 자름)" : "")</span>
         </div>
         @if (result.Items.Count == 0)
         {
@@ -33,7 +33,7 @@
                 var callee = it.CalleeId.Length > 0 ? Graph.Nodes[it.CalleeId] : null;
                 var caller = Graph.Nodes[it.CallerId];
                 <li style="--depth: @Math.Min(it.Depth, 8)">
-                    <button class="link summary-row" title="진입점에서 이 호출까지 코드 스택으로 열기" @onclick="() => OnOpen.InvokeAsync(it.Path)">
+                    <button class="link summary-row" title="진입점에서 이 호출까지 코드 스택으로 열기" @onclick="() => OnOpen.InvokeAsync(it.PathIds)">
                         @foreach (var tag in it.Tags)
                         {
                             <span class="badge tag">@tag</span>

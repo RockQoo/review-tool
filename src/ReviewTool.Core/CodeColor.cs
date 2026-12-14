@@ -17,9 +17,9 @@ public static class CodeColor
 
     public static List<List<Token>> Lines(IReadOnlyList<string> lines, string language)
     {
-        var csharp = language.Equals("csharp", StringComparison.OrdinalIgnoreCase);
-        var keywords = csharp ? CSharpKeywords : CppKeywords;
-        var result = new List<List<Token>>(lines.Count);
+        var isCSharp = language.Equals("csharp", StringComparison.OrdinalIgnoreCase);
+        var keywords = isCSharp ? s_csharpKeywords : s_cppKeywords;
+        var tokenLines = new List<List<Token>>(lines.Count);
         var state = State.Normal;
         // RawString 이 끝나는 글자(C++: )delim", C#: """)
         var rawEnd = "";
@@ -52,7 +52,7 @@ public static class CodeColor
                 if (end < 0)
                 {
                     Add(line, Kind.Comment);
-                    result.Add(tokens);
+                    tokenLines.Add(tokens);
                     continue;
                 }
                 Add(line[..(end + 2)], Kind.Comment);
@@ -65,7 +65,7 @@ public static class CodeColor
                 if (end < 0)
                 {
                     Add(line, Kind.String);
-                    result.Add(tokens);
+                    tokenLines.Add(tokens);
                     continue;
                 }
                 Add(line[..(end + rawEnd.Length)], Kind.String);
@@ -78,7 +78,7 @@ public static class CodeColor
                 if (end < 0)
                 {
                     Add(line, Kind.String);
-                    result.Add(tokens);
+                    tokenLines.Add(tokens);
                     continue;
                 }
                 Add(line[..end], Kind.String);
@@ -88,7 +88,7 @@ public static class CodeColor
             else if (line.TrimStart().StartsWith('#'))
             {
                 Add(line, Kind.Preprocessor);
-                result.Add(tokens);
+                tokenLines.Add(tokens);
                 continue;
             }
 
@@ -116,7 +116,7 @@ public static class CodeColor
                         i = end + 2;
                     }
                 }
-                else if (!csharp && RawStart(line, i) is { } raw)
+                else if (!isCSharp && RawStart(line, i) is { } raw)
                 {
                     // C++ R"delim( ... )delim"  (앞에 u8·L 등이 붙을 수 있다)
                     var (openLen, close) = raw;
@@ -134,7 +134,7 @@ public static class CodeColor
                         i = end + close.Length;
                     }
                 }
-                else if (csharp && rest.StartsWith("\"\"\""))
+                else if (isCSharp && rest.StartsWith("\"\"\""))
                 {
                     // C# 원시 문자열 """ ... """ (따옴표 수는 3개만 본다)
                     var end = line.IndexOf("\"\"\"", i + 3, StringComparison.Ordinal);
@@ -151,7 +151,7 @@ public static class CodeColor
                         i = end + 3;
                     }
                 }
-                else if (csharp && (rest.StartsWith("@\"") || rest.StartsWith("$@\"") || rest.StartsWith("@$\"")))
+                else if (isCSharp && (rest.StartsWith("@\"") || rest.StartsWith("$@\"") || rest.StartsWith("@$\"")))
                 {
                     // C# 축자 문자열 @"..."(여러 줄 가능, "" 는 따옴표 하나)
                     var open = rest.StartsWith("@\"") ? 2 : 3;
@@ -168,7 +168,7 @@ public static class CodeColor
                         i = end;
                     }
                 }
-                else if (c == '"' || c == '\'' || (csharp && c == '$' && i + 1 < line.Length && line[i + 1] == '"'))
+                else if (c == '"' || c == '\'' || (isCSharp && c == '$' && i + 1 < line.Length && line[i + 1] == '"'))
                 {
                     var start = i;
                     var quote = c == '$' ? '"' : c;
@@ -213,9 +213,9 @@ public static class CodeColor
                 }
             }
             Flush();
-            result.Add(tokens);
+            tokenLines.Add(tokens);
         }
-        return result;
+        return tokenLines;
     }
 
     private static bool IsIdentStart(char c) => char.IsLetter(c) || c == '_';
@@ -265,7 +265,7 @@ public static class CodeColor
         return -1;
     }
 
-    private static readonly HashSet<string> CppKeywords =
+    private static readonly HashSet<string> s_cppKeywords =
     [
         "alignas", "alignof", "asm", "auto", "bool", "break", "case", "catch", "char", "char8_t", "char16_t",
         "char32_t", "class", "co_await", "co_return", "co_yield", "concept", "const", "consteval", "constexpr",
@@ -278,7 +278,7 @@ public static class CodeColor
         "wchar_t", "while",
     ];
 
-    private static readonly HashSet<string> CSharpKeywords =
+    private static readonly HashSet<string> s_csharpKeywords =
     [
         "abstract", "as", "async", "await", "base", "bool", "break", "byte", "case", "catch", "char", "checked",
         "class", "const", "continue", "decimal", "default", "delegate", "do", "double", "dynamic", "else", "enum",

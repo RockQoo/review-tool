@@ -53,10 +53,10 @@ public class MacroEntryTests
     public void 본문_중괄호_밖은_지운다()
     {
         string[] lines = ["TEST(S, A) { Foo(); } void Helper() { Bar(); }", "int x = Baz();"];
-        var body = CallTreeWalker.BodyLines(lines, 1, 2).ToList();
+        var bodyLines = CallTreeWalker.BodyLines(lines, 1, 2).ToList();
 
         // 본문이 첫 줄에서 끝나 둘째 줄은 보지 않는다
-        var (line, code) = Assert.Single(body);
+        var (line, code) = Assert.Single(bodyLines);
         Assert.Equal(1, line);
         Assert.Contains("Foo(", code);
         Assert.DoesNotContain("Helper", code);
@@ -67,12 +67,12 @@ public class MacroEntryTests
     public void 블록_주석은_여러_줄에_걸쳐_지운다()
     {
         string[] lines = ["TEST(S, A) { /* }", "   } */ Foo(); /* } */ Bar();", "}", "int x = Baz();"];
-        var body = CallTreeWalker.BodyLines(lines, 1, 4).ToList();
+        var bodyLines = CallTreeWalker.BodyLines(lines, 1, 4).ToList();
 
-        Assert.Equal([1, 2, 3], body.Select(b => b.Line));
-        Assert.Contains("Foo(", body[1].Code);
-        Assert.Contains("Bar(", body[1].Code);
-        Assert.DoesNotContain(body, b => b.Code.Contains("Baz"));
+        Assert.Equal([1, 2, 3], bodyLines.Select(b => b.Line));
+        Assert.Contains("Foo(", bodyLines[1].Code);
+        Assert.Contains("Bar(", bodyLines[1].Code);
+        Assert.DoesNotContain(bodyLines, b => b.Code.Contains("Baz"));
     }
 
     [Fact]
@@ -82,9 +82,9 @@ public class MacroEntryTests
 
         var gtest = s.Presets.Single(p => p.Preset.Name == "gtest 테스트");
         Assert.Equal(7, gtest.Matches);
-        Assert.True(gtest.Enabled);
+        Assert.True(gtest.IsEnabled);
         var rule = Assert.Single(s.Config.EntryPoints, r => r.Name == "gtest 테스트");
-        Assert.True(rule.Macro);
+        Assert.True(rule.IsMacro);
         Assert.Contains("^testing::", s.Config.HideCallees);
     }
 
@@ -106,8 +106,8 @@ public class MacroEntryTests
             var s = CppTargetDetector.Suggest(root);
 
             Assert.Equal("flags", s.Config.Cpp.CompileFrom);
-            Assert.DoesNotContain("build/**", s.Config.Include);
-            Assert.Contains("build/**", s.Config.Exclude);
+            Assert.DoesNotContain("build/**", s.Config.IncludePatterns);
+            Assert.Contains("build/**", s.Config.ExcludePatterns);
             // build 안의 컴파일러 확인용 .cpp 는 세지 않는다
             Assert.Equal(1, s.SourceCount);
         }
@@ -119,7 +119,7 @@ public class MacroEntryTests
 
     // 실제 clangd 로 분석한다. clangd 가 없는 PC 에서는 아무것도 하지 않고 통과한다.
     [Fact]
-    public async Task 매크로_진입점은_제_본문의_호출만_잇는다()
+    public async Task 매크로_진입점은_제_본문의_호출만_잇는다Async()
     {
         string clangd;
         try
@@ -145,7 +145,7 @@ public class MacroEntryTests
                         Name = "gtest 테스트",
                         Pattern = @"^TEST(?:_F|_P)?\(\s*(?<class>\w+)\s*,\s*(?<method>\w+)\s*\)",
                         Files = ["**/*.cpp"],
-                        Macro = true,
+                        IsMacro = true,
                     },
                 ],
                 Cpp = new CppOptions
@@ -154,10 +154,10 @@ public class MacroEntryTests
                     CompileFrom = "flags",
                     Standard = "c++20",
                     ExtraIncludeDirs = ["Src", "Ext"],
-                    DetectMsvc = false,
+                    ShouldDetectMsvc = false,
                     IndexTimeoutSeconds = 120,
                 },
-                Exclude = ["Ext/**"],
+                ExcludePatterns = ["Ext/**"],
             };
 
             var graph =

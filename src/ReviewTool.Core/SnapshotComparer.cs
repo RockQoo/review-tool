@@ -8,19 +8,19 @@ public static class SnapshotComparer
 
     public sealed record CompareResult(
         IReadOnlyList<string> ConditionWarnings,
-        IReadOnlyList<string> EntriesAdded,
-        IReadOnlyList<string> EntriesRemoved,
-        IReadOnlyList<FunctionRef> FunctionsAdded,
-        IReadOnlyList<FunctionRef> FunctionsRemoved,
-        IReadOnlyList<FunctionRef> BodyChanged,
-        IReadOnlyList<(FunctionRef Before, FunctionRef After)> SignatureChanged,
+        IReadOnlyList<string> AddedEntries,
+        IReadOnlyList<string> RemovedEntries,
+        IReadOnlyList<FunctionRef> AddedFunctions,
+        IReadOnlyList<FunctionRef> RemovedFunctions,
+        IReadOnlyList<FunctionRef> BodyChangedFunctions,
+        IReadOnlyList<(FunctionRef Before, FunctionRef After)> SignatureChangedFunctions,
         IReadOnlyList<(FunctionRef Before, FunctionRef After)> RenameCandidates,
-        IReadOnlyList<(string From, string To)> CallsAdded,
-        IReadOnlyList<(string From, string To)> CallsRemoved)
+        IReadOnlyList<(string From, string To)> AddedCalls,
+        IReadOnlyList<(string From, string To)> RemovedCalls)
     {
         public bool HasChanges =>
-            EntriesAdded.Count + EntriesRemoved.Count + FunctionsAdded.Count + FunctionsRemoved.Count +
-            BodyChanged.Count + SignatureChanged.Count + CallsAdded.Count + CallsRemoved.Count > 0;
+            AddedEntries.Count + RemovedEntries.Count + AddedFunctions.Count + RemovedFunctions.Count +
+            BodyChangedFunctions.Count + SignatureChangedFunctions.Count + AddedCalls.Count + RemovedCalls.Count > 0;
     }
 
     public static readonly string[] Limits =
@@ -45,81 +45,87 @@ public static class SnapshotComparer
         {
             warnings.Add($"분석기 버전이 다릅니다({before.AnalyzerVersion} → {after.AnalyzerVersion}).");
         }
-        var compareBodies = before.FingerprintVersion == after.FingerprintVersion && before.FingerprintVersion > 0;
-        if (!compareBodies)
+        var shouldCompareBodies =
+            before.FingerprintVersion == after.FingerprintVersion && before.FingerprintVersion > 0;
+        if (!shouldCompareBodies)
         {
             warnings.Add("기준 분석의 본문 지문 방식이 지금과 다릅니다(이전 버전). 본문 변경은 비교하지 않았습니다. 다시 기준을 저장하세요.");
         }
 
-        var entriesBefore = before.EntryPoints.Select(e => EntryKey(before, e)).ToHashSet();
-        var entriesAfter = after.EntryPoints.Select(e => EntryKey(after, e)).ToHashSet();
+        var beforeEntries = before.EntryPoints.Select(e => EntryKey(before, e)).ToHashSet();
+        var afterEntries = after.EntryPoints.Select(e => EntryKey(after, e)).ToHashSet();
 
         // 시그니처는 양쪽 모두 있을 때만 열쇠에 쓴다. 한쪽이 옛 결과면 전부 "시그니처 변경"으로 보이는 것을 막는다.
-        var useSignature = compareBodies && HasSignatures(before) && HasSignatures(after);
-        var fb = Functions(before, useSignature);
-        var fa = Functions(after, useSignature);
-        var added = fa.Keys.Except(fb.Keys).Select(k => fa[k]).ToList();
-        var removed = fb.Keys.Except(fa.Keys).Select(k => fb[k]).ToList();
-        var bodyChanged = fb.Keys.Intersect(fa.Keys)
-            .Where(k => compareBodies && before.Nodes[fb[k].NodeId!].BodyHash.Length > 0 &&
-                        before.Nodes[fb[k].NodeId!].BodyHash != after.Nodes[fa[k].NodeId!].BodyHash)
-            .Select(k => fa[k]).OrderBy(f => f.Name).ToList();
+        var shouldUseSignature = shouldCompareBodies && HasSignatures(before) && HasSignatures(after);
+        var beforeFunctions = Functions(before, shouldUseSignature);
+        var afterFunctions = Functions(after, shouldUseSignature);
+        var addedFunctions = afterFunctions.Keys.Except(beforeFunctions.Keys).Select(k => afterFunctions[k]).ToList();
+        var removedFunctions =
+            beforeFunctions.Keys.Except(afterFunctions.Keys).Select(k => beforeFunctions[k]).ToList();
+        var bodyChangedFunctions = beforeFunctions.Keys.Intersect(afterFunctions.Keys)
+            .Where(k => shouldCompareBodies && before.Nodes[beforeFunctions[k].NodeId!].BodyHash.Length > 0 &&
+                        before.Nodes[beforeFunctions[k].NodeId!].BodyHash !=
+                        after.Nodes[afterFunctions[k].NodeId!].BodyHash)
+            .Select(k => afterFunctions[k]).OrderBy(f => f.Name).ToList();
 
         // 같은 이름이 하나 지워지고 하나 생겼으면 시그니처 변경으로 묶는다
-        var signatureChanged = new List<(FunctionRef, FunctionRef)>();
-        foreach (var group in removed.GroupBy(r => r.Name).ToList())
+        var signatureChangedFunctions = new List<(FunctionRef, FunctionRef)>();
+        foreach (var sameNameRemovals in removedFunctions.GroupBy(r => r.Name).ToList())
         {
-            var counterpart = added.Where(a => a.Name == group.Key).ToList();
-            if (group.Count() == 1 && counterpart.Count == 1)
+            var sameNameAdditions = addedFunctions.Where(a => a.Name == sameNameRemovals.Key).ToList();
+            if (sameNameRemovals.Count() == 1 && sameNameAdditions.Count == 1)
             {
-                signatureChanged.Add((group.First(), counterpart[0]));
-                removed.Remove(group.First());
-                added.Remove(counterpart[0]);
+                signatureChangedFunctions.Add((sameNameRemovals.First(), sameNameAdditions[0]));
+                removedFunctions.Remove(sameNameRemovals.First());
+                addedFunctions.Remove(sameNameAdditions[0]);
             }
         }
 
         // 본문이 똑같은 삭제·추가 쌍 = 이름 변경 후보(확정하지 않음)
         var renames = new List<(FunctionRef, FunctionRef)>();
-        foreach (var r in removed)
+        foreach (var r in removedFunctions)
         {
             var hash = before.Nodes[r.NodeId!].BodyHash;
-            var same =
-                added.Where(a => hash.Length > 0 &&
-                            SameBodyIgnoringName(before.Nodes[r.NodeId!], after.Nodes[a.NodeId!])).ToList();
-            if (same.Count == 1)
+            var sameBodyAdditions =
+                addedFunctions.Where(a => hash.Length > 0 &&
+                            IsSameBodyIgnoringName(before.Nodes[r.NodeId!], after.Nodes[a.NodeId!])).ToList();
+            if (sameBodyAdditions.Count == 1)
             {
-                renames.Add((r, same[0]));
+                renames.Add((r, sameBodyAdditions[0]));
             }
         }
 
         // 호출은 함수 열쇠(오버로드·파일 구분)로 비교하고, 화면에 낼 때만 읽기 쉬운 이름으로 바꾼다
-        var cb = Calls(before, fb);
-        var ca = Calls(after, fa);
-        var display = Display(fb.Values.Concat(fa.Values));
+        var beforeCalls = Calls(before, beforeFunctions);
+        var afterCalls = Calls(after, afterFunctions);
+        var displayNames = Display(beforeFunctions.Values.Concat(afterFunctions.Values));
         string Show(string key) =>
-            display.TryGetValue(key, out var d) ? d : key.StartsWith("ext:", StringComparison.Ordinal) ? key[4..] : key;
+            displayNames.TryGetValue(key, out var d) ? d
+            : key.StartsWith("ext:", StringComparison.Ordinal) ? key[4..] : key;
         List<(string, string)> Readable(IEnumerable<(string From, string To)> calls) =>
             calls.Select(c => (Show(c.From), Show(c.To))).OrderBy(c => c.Item1).ThenBy(c => c.Item2).ToList();
 
         return new CompareResult(
             warnings,
-            entriesAfter.Except(entriesBefore).Order().ToList(),
-            entriesBefore.Except(entriesAfter).Order().ToList(),
-            added.OrderBy(f => f.Name).ToList(),
-            removed.OrderBy(f => f.Name).ToList(),
-            bodyChanged,
-            signatureChanged,
+            afterEntries.Except(beforeEntries).Order().ToList(),
+            beforeEntries.Except(afterEntries).Order().ToList(),
+            addedFunctions.OrderBy(f => f.Name).ToList(),
+            removedFunctions.OrderBy(f => f.Name).ToList(),
+            bodyChangedFunctions,
+            signatureChangedFunctions,
             renames,
-            Readable(ca.Except(cb)),
-            Readable(cb.Except(ca)));
+            Readable(afterCalls.Except(beforeCalls)),
+            Readable(beforeCalls.Except(afterCalls)));
     }
 
     // 이름이 겹치지 않으면 이름만, 겹치면(오버로드·파일별 static) 시그니처나 파일을 붙인다
     private static Dictionary<string, string> Display(IEnumerable<FunctionRef> functions)
     {
-        var all = functions.GroupBy(f => f.Key).Select(g => g.First()).ToList();
-        var nameCount = all.GroupBy(f => f.Name).ToDictionary(g => g.Key, g => g.Count());
-        return all.ToDictionary(f => f.Key, f => nameCount[f.Name] == 1
+        var uniqueFunctions =
+            functions.GroupBy(f => f.Key).Select(sameKeyFunctions => sameKeyFunctions.First()).ToList();
+        var nameCounts = uniqueFunctions.GroupBy(f => f.Name)
+            .ToDictionary(sameNameFunctions => sameNameFunctions.Key, sameNameFunctions => sameNameFunctions.Count());
+        return uniqueFunctions.ToDictionary(f => f.Key, f => nameCounts[f.Name] == 1
                                                      ? f.Name
                                                      : $"{f.Name} [{f.Key[(f.Name.Length + 1)..]}]");
     }
@@ -132,31 +138,31 @@ public static class SnapshotComparer
 
     // 열쇠 = 이름|시그니처. 같은 열쇠가 둘 이상이면(다른 .cpp 의 같은 static 함수 등) 파일을, 그래도 겹치면 줄을 붙인다.
     // 조용히 하나를 버리지 않는다.
-    private static Dictionary<string, FunctionRef> Functions(TraceGraph g, bool useSignature)
+    private static Dictionary<string, FunctionRef> Functions(TraceGraph g, bool shouldUseSignature)
     {
-        var result = new Dictionary<string, FunctionRef>();
+        var keyedFunctions = new Dictionary<string, FunctionRef>();
         var internals = g.Nodes.Values.Where(n => n.Kind != NodeKind.External).ToList();
-        foreach (var group in internals.GroupBy(n => $"{n.Name}|{(useSignature ? n.Signature : n.File)}"))
+        foreach (var sameKeyNodes in internals.GroupBy(n => $"{n.Name}|{(shouldUseSignature ? n.Signature : n.File)}"))
         {
-            var many = group.Count() > 1;
-            foreach (var n in group)
+            var hasDuplicates = sameKeyNodes.Count() > 1;
+            foreach (var n in sameKeyNodes)
             {
-                var key = many ? $"{group.Key}|{n.File}" : group.Key;
-                if (!result.TryAdd(key, new FunctionRef(key, n.Name, n.File, n.StartLine, n.Id)))
+                var key = hasDuplicates ? $"{sameKeyNodes.Key}|{n.File}" : sameKeyNodes.Key;
+                if (!keyedFunctions.TryAdd(key, new FunctionRef(key, n.Name, n.File, n.StartLine, n.Id)))
                 {
                     key = $"{key}:{n.StartLine}";
-                    result.TryAdd(key, new FunctionRef(key, n.Name, n.File, n.StartLine, n.Id));
+                    keyedFunctions.TryAdd(key, new FunctionRef(key, n.Name, n.File, n.StartLine, n.Id));
                 }
             }
         }
-        return result;
+        return keyedFunctions;
     }
 
     private static HashSet<(string From, string To)> Calls(TraceGraph g, Dictionary<string, FunctionRef> functions)
     {
-        var keyOf = functions.Values.ToDictionary(f => f.NodeId!, f => f.Key);
+        var nodeKeys = functions.Values.ToDictionary(f => f.NodeId!, f => f.Key);
         string Key(string id) =>
-            keyOf.TryGetValue(id, out var k) ? k : g.Nodes.TryGetValue(id, out var n) ? "ext:" + n.Name : id;
+            nodeKeys.TryGetValue(id, out var k) ? k : g.Nodes.TryGetValue(id, out var n) ? "ext:" + n.Name : id;
         return g.Edges.Select(e => (Key(e.From), Key(e.To))).ToHashSet();
     }
 
@@ -168,27 +174,28 @@ public static class SnapshotComparer
         {
             return null;
         }
-        var same = baseline.Nodes.Values.Where(n => n.Kind != NodeKind.External && n.Name == node.Name).ToList();
-        if (node.Signature.Length > 0 && same.Any(n => n.Signature.Length > 0))
+        var sameNameNodes =
+            baseline.Nodes.Values.Where(n => n.Kind != NodeKind.External && n.Name == node.Name).ToList();
+        if (node.Signature.Length > 0 && sameNameNodes.Any(n => n.Signature.Length > 0))
         {
-            var bySignature = same.Where(n => n.Signature == node.Signature).ToList();
-            if (bySignature.Count > 0)
+            var sameSignatureNodes = sameNameNodes.Where(n => n.Signature == node.Signature).ToList();
+            if (sameSignatureNodes.Count > 0)
             {
-                same = bySignature;
+                sameNameNodes = sameSignatureNodes;
             }
         }
-        return same.Count == 1 ? same[0] : same.FirstOrDefault(n => n.File == node.File);
+        return sameNameNodes.Count == 1 ? sameNameNodes[0] : sameNameNodes.FirstOrDefault(n => n.File == node.File);
     }
 
     // 기준과 본문이 다른가. 지문 방식이 같으면 지문으로(공백·주석만 바뀐 것은 같음), 아니면 정규화한 코드로.
-    public static bool BodyChanged(TraceGraph baseline, TraceNode before, TraceGraph current, TraceNode after) =>
+    public static bool HasBodyChanged(TraceGraph baseline, TraceNode before, TraceGraph current, TraceNode after) =>
         baseline.FingerprintVersion == current.FingerprintVersion && before.BodyHash.Length > 0 &&
         after.BodyHash.Length > 0
             ? before.BodyHash != after.BodyHash
             : CodeFingerprint.Normalize(before.Code) != CodeFingerprint.Normalize(after.Code);
 
     // 이름만 바뀐 함수: 시그니처에서 이름을 뺀 나머지와 본문이 같다
-    private static bool SameBodyIgnoringName(TraceNode a, TraceNode b)
+    private static bool IsSameBodyIgnoringName(TraceNode a, TraceNode b)
     {
         static string Strip(TraceNode n)
         {

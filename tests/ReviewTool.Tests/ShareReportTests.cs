@@ -107,7 +107,8 @@ public class ShareReportTests
     {
         var (g, i) = Sample();
         var text =
-            ShareReport.Build(g, i, new ShareReport.Options { IncludeSource = true, IncludeAbsolutePaths = true },
+            ShareReport.Build(g, i,
+                              new ShareReport.Options { ShouldIncludeSource = true, ShouldIncludeAbsolutePaths = true },
                               RunChecks(g, i));
 
         Assert.Contains("```\nvoid Login::Handle()", text);

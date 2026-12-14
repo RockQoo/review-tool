@@ -47,18 +47,18 @@ public static class GlobMatcher
         return new Regex(sb.ToString(), RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     }
 
-    public static Func<string, bool> Build(IReadOnlyList<string> include, IReadOnlyList<string> exclude)
+    public static Func<string, bool> Build(IReadOnlyList<string> includePatterns, IReadOnlyList<string> excludePatterns)
     {
-        var inc = include.Select(ToRegex).ToArray();
-        var exc = exclude.Select(ToRegex).ToArray();
+        var includeRegexes = includePatterns.Select(ToRegex).ToArray();
+        var excludeRegexes = excludePatterns.Select(ToRegex).ToArray();
         return path =>
         {
             var p = path.Replace('\\', '/');
-            if (inc.Length > 0 && !inc.Any(r => r.IsMatch(p)))
+            if (includeRegexes.Length > 0 && !includeRegexes.Any(r => r.IsMatch(p)))
             {
                 return false;
             }
-            return !exc.Any(r => r.IsMatch(p));
+            return !excludeRegexes.Any(r => r.IsMatch(p));
         };
     }
 }

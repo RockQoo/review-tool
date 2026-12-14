@@ -6,27 +6,27 @@ namespace ReviewTool.Cpp;
 // clangd 하나를 띄워 두고 이 도구에 필요한 요청만 감싼다.
 public sealed class ClangdSession : IAsyncDisposable
 {
-    private readonly LspClient client_;
-    private readonly HashSet<string> openDocs_ = [];
-    private readonly object indexLock_ = new();
-    private TaskCompletionSource indexDone_ = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private bool indexStarted_;
+    private readonly LspClient _client;
+    private readonly HashSet<string> _openDocs = [];
+    private readonly object _indexLock = new();
+    private TaskCompletionSource _indexDone = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private bool _isIndexStarted;
 
     public event Action<string>? IndexProgress;
-    public List<string> StderrTail { get; } = [];
+    public List<string> StderrTailLines { get; } = [];
 
     private ClangdSession(LspClient client)
     {
-        client_ = client;
-        client_.Notification += OnNotification;
-        client_.StandardError += line =>
+        _client = client;
+        _client.Notification += OnNotification;
+        _client.StandardError += line =>
         {
-            lock (StderrTail)
+            lock (StderrTailLines)
             {
-                StderrTail.Add(line);
-                if (StderrTail.Count > 50)
+                StderrTailLines.Add(line);
+                if (StderrTailLines.Count > 50)
                 {
-                    StderrTail.RemoveAt(0);
+                    StderrTailLines.RemoveAt(0);
                 }
             }
         };
@@ -98,14 +98,14 @@ public sealed class ClangdSession : IAsyncDisposable
 
     // 연 파일마다 clangd 가 알린 오류(심각도 1) 수와 앞의 몇 줄. 트레일이 "정의를 찾지 못함"의 이유로 보인다
     // (헤더를 혼자 해석하면 그 헤더가 직접 include 하지 않은 형식 때문에 이름이 안 풀릴 수 있다).
-    private readonly Dictionary<string, (Int32 Count, List<string> First)> errors_ =
+    private readonly Dictionary<string, (Int32 Count, List<string> First)> _errors =
         new(StringComparer.OrdinalIgnoreCase);
 
     public (Int32 Count, IReadOnlyList<string> First) ErrorsOf(string path)
     {
-        lock (errors_)
+        lock (_errors)
         {
-            return errors_.TryGetValue(Path.GetFullPath(path), out var e) ? (e.Count, e.First) : (0, []);
+            return _errors.TryGetValue(Path.GetFullPath(path), out var e) ? (e.Count, e.First) : (0, []);
         }
     }
 
@@ -121,9 +121,9 @@ public sealed class ClangdSession : IAsyncDisposable
             .Select(d => $"{(d["range"]?["start"]?["line"]?.GetValue<Int32>() ?? -1) + 1}줄: " +
                 $"{d["message"]?.GetValue<string>()}")
             .ToList();
-        lock (errors_)
+        lock (_errors)
         {
-            errors_[PathUri.ToPath(uri)] = (errors.Count, errors.Take(3).ToList());
+            _errors[PathUri.ToPath(uri)] = (errors.Count, errors.Take(3).ToList());
         }
     }
 
@@ -140,19 +140,19 @@ public sealed class ClangdSession : IAsyncDisposable
         }
         var value = parameters["value"];
         var kind = value?["kind"]?.GetValue<string>();
-        lock (indexLock_)
+        lock (_indexLock)
         {
             if (kind == "begin")
             {
-                indexStarted_ = true;
-                if (indexDone_.Task.IsCompleted)
+                _isIndexStarted = true;
+                if (_indexDone.Task.IsCompleted)
                 {
-                    indexDone_ = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    _indexDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 }
             }
             else if (kind == "end")
             {
-                indexDone_.TrySetResult();
+                _indexDone.TrySetResult();
             }
         }
         var message = value?["message"]?.GetValue<string>() ?? value?["title"]?.GetValue<string>();
@@ -172,25 +172,25 @@ public sealed class ClangdSession : IAsyncDisposable
         while (DateTime.UtcNow < deadline)
         {
             Task done;
-            bool started;
-            lock (indexLock_)
+            bool isStarted;
+            lock (_indexLock)
             {
-                done = indexDone_.Task;
-                started = indexStarted_;
+                done = _indexDone.Task;
+                isStarted = _isIndexStarted;
             }
-            if (started)
+            if (isStarted)
             {
                 var remain = deadline - DateTime.UtcNow;
-                var finished = await Task.WhenAny(done, Task.Delay(remain, cancellationToken)) == done;
-                if (!finished)
+                var isFinished = await Task.WhenAny(done, Task.Delay(remain, cancellationToken)) == done;
+                if (!isFinished)
                 {
                     return false;
                 }
                 // 끝난 뒤 곧바로 다시 시작하는 경우(헤더 변경 등)를 잠깐 지켜본다
                 await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken);
-                lock (indexLock_)
+                lock (_indexLock)
                 {
-                    if (indexDone_.Task.IsCompleted)
+                    if (_indexDone.Task.IsCompleted)
                     {
                         return true;
                     }
@@ -209,11 +209,11 @@ public sealed class ClangdSession : IAsyncDisposable
 
     public async Task OpenAsync(string path, CancellationToken cancellationToken)
     {
-        if (!openDocs_.Add(path))
+        if (!_openDocs.Add(path))
         {
             return;
         }
-        await client_.NotifyAsync("textDocument/didOpen", new JsonObject
+        await _client.NotifyAsync("textDocument/didOpen", new JsonObject
         {
             ["textDocument"] = new JsonObject
             {
@@ -227,11 +227,11 @@ public sealed class ClangdSession : IAsyncDisposable
 
     public async Task CloseAsync(string path, CancellationToken cancellationToken)
     {
-        if (!openDocs_.Remove(path))
+        if (!_openDocs.Remove(path))
         {
             return;
         }
-        await client_.NotifyAsync("textDocument/didClose", new JsonObject
+        await _client.NotifyAsync("textDocument/didClose", new JsonObject
         {
             ["textDocument"] = new JsonObject { ["uri"] = PathUri.ToUri(path) },
         }, cancellationToken);
@@ -240,7 +240,7 @@ public sealed class ClangdSession : IAsyncDisposable
     public async Task<JsonObject?> PrepareCallHierarchyAsync(string path, Int32 line0, Int32 character,
                                                              CancellationToken cancellationToken)
     {
-        var result = await client_.RequestAsync("textDocument/prepareCallHierarchy", new JsonObject
+        var result = await _client.RequestAsync("textDocument/prepareCallHierarchy", new JsonObject
         {
             ["textDocument"] = new JsonObject { ["uri"] = PathUri.ToUri(path) },
             ["position"] = new JsonObject { ["line"] = line0, ["character"] = character },
@@ -253,14 +253,14 @@ public sealed class ClangdSession : IAsyncDisposable
     public async Task<(string Path, Int32 Line0, Int32 Col)?> DefinitionAsync(string path, Int32 line0, Int32 character,
                                                                           CancellationToken cancellationToken)
     {
-        var result = await client_.RequestAsync("textDocument/definition", new JsonObject
+        var result = await _client.RequestAsync("textDocument/definition", new JsonObject
         {
             ["textDocument"] = new JsonObject { ["uri"] = PathUri.ToUri(path) },
             ["position"] = new JsonObject { ["line"] = line0, ["character"] = character },
         }, cancellationToken, TimeSpan.FromSeconds(30));
         var first = result switch
         {
-            JsonArray array => array.FirstOrDefault() as JsonObject,
+            JsonArray results => results.FirstOrDefault() as JsonObject,
             JsonObject single => single,
             _ => null,
         };
@@ -276,7 +276,7 @@ public sealed class ClangdSession : IAsyncDisposable
 
     public async Task<JsonArray> OutgoingCallsAsync(JsonObject item, CancellationToken cancellationToken)
     {
-        var result = await client_.RequestAsync("callHierarchy/outgoingCalls", new JsonObject
+        var result = await _client.RequestAsync("callHierarchy/outgoingCalls", new JsonObject
         {
             ["item"] = item.DeepClone(),
         }, cancellationToken, TimeSpan.FromMinutes(1));
@@ -286,7 +286,7 @@ public sealed class ClangdSession : IAsyncDisposable
     // 색인에서 이름으로 심볼을 찾는다. clangd 는 정의가 있으면 정의 위치를 준다(파일을 열 필요 없음).
     public async Task<JsonArray> WorkspaceSymbolAsync(string query, CancellationToken cancellationToken)
     {
-        var result = await client_.RequestAsync("workspace/symbol", new JsonObject
+        var result = await _client.RequestAsync("workspace/symbol", new JsonObject
         {
             ["query"] = query,
         }, cancellationToken, TimeSpan.FromSeconds(30));
@@ -294,9 +294,9 @@ public sealed class ClangdSession : IAsyncDisposable
     }
 
     public Task<JsonNode?> RawRequestAsync(string method, JsonNode parameters, CancellationToken cancellationToken) =>
-        client_.RequestAsync(method, parameters, cancellationToken);
+        _client.RequestAsync(method, parameters, cancellationToken);
 
-    public async ValueTask DisposeAsync() => await client_.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _client.DisposeAsync();
 }
 
 public static class PathUri

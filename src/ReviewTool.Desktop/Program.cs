@@ -41,7 +41,7 @@ internal static class Program
         {
             try
             {
-                return SelfTest(ReviewToolServer.Address(app)).GetAwaiter().GetResult();
+                return SelfTestAsync(ReviewToolServer.Address(app)).GetAwaiter().GetResult();
             }
             finally
             {
@@ -60,7 +60,7 @@ internal static class Program
     }
 
     // 창 없이 확인: 화면과 정적 파일(단일 exe 에서 풀린 wwwroot·framework 파일)이 오는지. 결과는 표준 출력, 실패하면 1.
-    private static async Task<Int32> SelfTest(string address)
+    private static async Task<Int32> SelfTestAsync(string address)
     {
         using var http =
             new System.Net.Http.HttpClient { BaseAddress = new Uri(address), Timeout = TimeSpan.FromSeconds(20) };
@@ -74,9 +74,9 @@ internal static class Program
         {
             // 화면은 지문 붙은 이름(app.abc123.css)으로 참조할 수 있어 원래 이름으로도 확인한다
             using var res = await http.GetAsync(path);
-            var ok = res.IsSuccessStatusCode;
-            failed += ok ? 0 : 1;
-            Console.WriteLine($"{(ok ? "ok  " : "FAIL")} {(Int32)res.StatusCode} {path}");
+            var isOk = res.IsSuccessStatusCode;
+            failed += isOk ? 0 : 1;
+            Console.WriteLine($"{(isOk ? "ok  " : "FAIL")} {(Int32)res.StatusCode} {path}");
         }
         // 화면 HTML 이 실제로 참조하는 파일(지문 붙은 이름)도 전부 받아 본다
         var refs = System.Text.RegularExpressions.Regex.Matches(home, @"(?:href|src)=""(?<u>[^""#?]+\.(?:css|js))""")
@@ -85,9 +85,9 @@ internal static class Program
         foreach (var path in refs)
         {
             using var res = await http.GetAsync(path.TrimStart('/'));
-            var ok = res.IsSuccessStatusCode;
-            failed += ok ? 0 : 1;
-            Console.WriteLine($"{(ok ? "ok  " : "FAIL")} {(Int32)res.StatusCode} {path} (화면이 참조)");
+            var isOk = res.IsSuccessStatusCode;
+            failed += isOk ? 0 : 1;
+            Console.WriteLine($"{(isOk ? "ok  " : "FAIL")} {(Int32)res.StatusCode} {path} (화면이 참조)");
         }
         failed += refs.Count >= 3 ? 0 : 1;
         Console.WriteLine($"root {DataRoot()}");

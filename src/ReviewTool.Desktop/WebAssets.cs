@@ -46,7 +46,7 @@ internal static class WebAssets
                 Directory.Delete(temp, recursive: true);
             }
         }
-        var manifest = Directory.GetFiles(dir, "*.staticwebassets.endpoints.json");
-        return new Location(dir, manifest.Length > 0 ? manifest[0] : null);
+        var manifestFiles = Directory.GetFiles(dir, "*.staticwebassets.endpoints.json");
+        return new Location(dir, manifestFiles.Length > 0 ? manifestFiles[0] : null);
     }
 }

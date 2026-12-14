@@ -6,14 +6,15 @@ namespace ReviewTool.Core;
 public static class SourceFiles
 {
     public static IEnumerable<string> Enumerate(string root, Func<string, bool> fileFilter,
-                                                IReadOnlyList<string>? exclude = null, Int32 maxDepth = Int32.MaxValue)
+                                                IReadOnlyList<string>? excludePatterns = null,
+                                                Int32 maxDepth = Int32.MaxValue)
     {
-        var excludeRegex = (exclude ?? []).Select(GlobMatcher.ToRegex).ToArray();
-        var stack = new Stack<(string Dir, Int32 Depth)>();
-        stack.Push((root, 0));
-        while (stack.Count > 0)
+        var excludeRegexes = (excludePatterns ?? []).Select(GlobMatcher.ToRegex).ToArray();
+        var pendingDirs = new Stack<(string Dir, Int32 Depth)>();
+        pendingDirs.Push((root, 0));
+        while (pendingDirs.Count > 0)
         {
-            var (dir, depth) = stack.Pop();
+            var (dir, depth) = pendingDirs.Pop();
             string[] files;
             string[] subdirs;
             try
@@ -35,23 +36,24 @@ public static class SourceFiles
             foreach (var d in subdirs.Reverse())
             {
                 var rel = Path.GetRelativePath(root, d).Replace('\\', '/');
-                if (IsPruned(Path.GetFileName(d), rel, excludeRegex))
+                if (IsPruned(Path.GetFileName(d), rel, excludeRegexes))
                 {
                     continue;
                 }
-                stack.Push((d, depth + 1));
+                pendingDirs.Push((d, depth + 1));
             }
         }
     }
 
-    public static IEnumerable<string> Directories(string root, Int32 maxDepth, IReadOnlyList<string>? exclude = null)
+    public static IEnumerable<string> Directories(string root, Int32 maxDepth,
+                                                  IReadOnlyList<string>? excludePatterns = null)
     {
-        var excludeRegex = (exclude ?? []).Select(GlobMatcher.ToRegex).ToArray();
-        var queue = new Queue<(string Dir, Int32 Depth)>();
-        queue.Enqueue((root, 0));
-        while (queue.Count > 0)
+        var excludeRegexes = (excludePatterns ?? []).Select(GlobMatcher.ToRegex).ToArray();
+        var pendingDirs = new Queue<(string Dir, Int32 Depth)>();
+        pendingDirs.Enqueue((root, 0));
+        while (pendingDirs.Count > 0)
         {
-            var (dir, depth) = queue.Dequeue();
+            var (dir, depth) = pendingDirs.Dequeue();
             if (depth >= maxDepth)
             {
                 continue;
@@ -68,20 +70,20 @@ public static class SourceFiles
             foreach (var d in subdirs)
             {
                 var rel = Path.GetRelativePath(root, d).Replace('\\', '/');
-                if (IsPruned(Path.GetFileName(d), rel, excludeRegex))
+                if (IsPruned(Path.GetFileName(d), rel, excludeRegexes))
                 {
                     continue;
                 }
                 yield return d;
-                queue.Enqueue((d, depth + 1));
+                pendingDirs.Enqueue((d, depth + 1));
             }
         }
     }
 
-    private static bool IsPruned(string name, string rel, Regex[] exclude) =>
+    private static bool IsPruned(string name, string rel, Regex[] excludeRegexes) =>
         name.StartsWith('.') || IsBuildOutput(name) ||
         // "3rd/**" 같은 제외 glob 은 폴더 안의 아무 파일 경로로 시험한다
-        exclude.Any(r => r.IsMatch(rel + "/_"));
+        excludeRegexes.Any(r => r.IsMatch(rel + "/_"));
 
     // 빌드 산출물·도구 폴더(bin, obj, .vs, .git, x64, node_modules)가 들어간 경로
     public static bool IsBuildOutput(string relativePath)

@@ -49,7 +49,7 @@
                                 <span class="run-note">@run.Note</span>
                             }
                         </td>
-                        <td class="num">@(run.State == RuleState.Ran ? $"{run.Count}{(run.Cut ? "+" : "")}" : "-")</td>
+                        <td class="num">@(run.State == RuleState.Ran ? $"{run.Count}{(run.IsTruncated ? "+" : "")}" : "-")</td>
                     </tr>
                 }
             </tbody>
@@ -71,7 +71,7 @@
                         </button>
                         <div class="msg">@f.Message <span class="why">확실도 근거: @f.Why</span></div>
                         <ul class="evidence">
-                            @foreach (var e in f.Evidence)
+                            @foreach (var e in f.EvidenceItems)
                             {
                                 <li><span class="loc">@e.Site</span> @e.Note
                                     @if (e.Text.Length > 0)

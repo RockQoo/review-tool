@@ -7,7 +7,7 @@ namespace ReviewTool.Tests;
 public class ClangdEndToEndTests
 {
     [Fact]
-    public async Task 진입점부터_정의를_따라_호출을_잇는다()
+    public async Task 진입점부터_정의를_따라_호출을_잇는다Async()
     {
         string clangd;
         try
@@ -42,7 +42,7 @@ public class ClangdEndToEndTests
                     CompileFrom = "flags",
                     Standard = "c++20",
                     ExtraIncludeDirs = ["Src"],
-                    DetectMsvc = false,
+                    ShouldDetectMsvc = false,
                     IndexTimeoutSeconds = 120,
                 },
             };
@@ -74,8 +74,8 @@ public class ClangdEndToEndTests
             Assert.Contains(graph.Edges, e => e.From == move.Id && e.To == broadcast.Id);
 
             // 소스 순서: Log 가 Move 보다 먼저
-            var order = graph.Edges.Where(e => e.From == root.Id).Select(e => graph.Nodes[e.To].Name).ToList();
-            Assert.True(order.IndexOf("World::Log") < order.IndexOf("World::Move"));
+            var calleeNames = graph.Edges.Where(e => e.From == root.Id).Select(e => graph.Nodes[e.To].Name).ToList();
+            Assert.True(calleeNames.IndexOf("World::Log") < calleeNames.IndexOf("World::Move"));
         }
         finally
         {
@@ -85,7 +85,7 @@ public class ClangdEndToEndTests
 
     // 깊이 제한에 걸린 함수도, 나중 진입점에서 더 얕게 닿으면 아래를 마저 따라가야 한다(처리 순서와 무관한 결과).
     [Fact]
-    public async Task 공유_함수는_더_얕게_닿으면_다시_펼친다()
+    public async Task 공유_함수는_더_얕게_닿으면_다시_펼친다Async()
     {
         string clangd;
         try
@@ -126,7 +126,7 @@ public class ClangdEndToEndTests
                     CompileFrom = "flags",
                     Standard = "c++20",
                     ExtraIncludeDirs = ["Src"],
-                    DetectMsvc = false,
+                    ShouldDetectMsvc = false,
                     IndexTimeoutSeconds = 120,
                 },
             };
@@ -147,7 +147,7 @@ public class ClangdEndToEndTests
 
     // 3단계: 두 프로세스(LoginServer, GameServer) 예제. 패킷 여정·레인 메시지 연결·이름 표시·클래스·main 둘.
     [Fact]
-    public async Task 두_프로세스_예제에서_여정_메시지_표시_클래스를_만든다()
+    public async Task 두_프로세스_예제에서_여정_메시지_표시_클래스를_만든다Async()
     {
         string clangd;
         try
@@ -166,7 +166,7 @@ public class ClangdEndToEndTests
             var lane = new MessageChannel
             {
                 Name = "레인 메시지",
-                CrossProcess = false,
+                IsCrossProcess = false,
                 Send = @"\bPushMsg\b",
                 Key = @"\b(?<key>E\w+::\w+)",
                 Register = @"\bRegist\(\s*(?<key>E\w+::\w+)\s*,\s*&(?<class>\w+)::(?<method>\w+)",
@@ -192,7 +192,7 @@ public class ClangdEndToEndTests
                     CompileFrom = "flags",
                     Standard = "c++20",
                     ExtraIncludeDirs = ["Common", "LoginServer/Src", "GameServer/Src"],
-                    DetectMsvc = false,
+                    ShouldDetectMsvc = false,
                     IndexTimeoutSeconds = 120,
                 },
             };
@@ -241,13 +241,14 @@ public class ClangdEndToEndTests
                 FlowSummary.Build(graph, index, enter.Id)
                     .Items.Select(i => $"{string.Join(",", i.Tags)}:{graph.Nodes[i.CalleeId].Name}").ToList();
             Assert.Equal(["캐시:PlayerCache::Update", "작업 단위:UnitOfWork::Commit"], tags);
-            var loginDb =
+            var loginDbCalls =
                 FlowSummary.Build(graph, index, login.Id).Items.Where(i => i.Tags.Contains("DB"))
                     .Select(i => (i.CalleeId.Length > 0 ? graph.Nodes[i.CalleeId].Name : "본문", i.Line)).ToList();
             // 호출로 잡히지 않는 DbCommand{"usp_..."} 줄도
-            Assert.Equal([("Db::Query", 10), ("본문", 11)], loginDb);
-            var start = FlowSummary.Build(graph, index, gameMain.Id).Items.Select(i => i.Tags[0]).Distinct().ToList();
-            Assert.Equal(["설정", "등록", "네트워크"], start);
+            Assert.Equal([("Db::Query", 10), ("본문", 11)], loginDbCalls);
+            var startTags =
+                FlowSummary.Build(graph, index, gameMain.Id).Items.Select(i => i.Tags[0]).Distinct().ToList();
+            Assert.Equal(["설정", "등록", "네트워크"], startTags);
 
             // 클래스: 부모와 멤버
             var handler = graph.Types.Single(t => t.Name == "GameHandler");
@@ -258,17 +259,17 @@ public class ClangdEndToEndTests
 
             // 점검(4단계): 기본 락 규칙 + 순서 규칙(작업 단위는 레인 너머라 되돌리기로 치지 않게 unless 를 좁힌다)
             var order = CheckRule.Defaults().First(r => r.Kind == Checks.Order);
-            order.Enabled = true;
+            order.IsEnabled = true;
             order.Unless = "(?i)refund|rollback";
             var report = Checks.Run([.. config.Checks, order], graph, index, Checks.ReadFrom(fixture));
             var grant = graph.Nodes.Values.Single(n => n.Name == "GameHandler::GrantReward");
             var locked = Assert.Single(report.Findings, f => f.Kind == Checks.ForbidInScope);
             Assert.Equal((grant.Id, Certainty.High), (locked.NodeId, locked.Certainty));
-            Assert.Equal("Session::Flush 호출", Assert.Single(locked.Evidence).Note);
-            Assert.Equal([enter.Id, grant.Id], locked.Path.Take(2));
+            Assert.Equal("Session::Flush 호출", Assert.Single(locked.EvidenceItems).Note);
+            Assert.Equal([enter.Id, grant.Id], locked.PathIds.Take(2));
             var reward = Assert.Single(report.Findings, f => f.Kind == Checks.Order);
             Assert.Equal("L2GEnter: Wallet::Spend 뒤 Inventory::AddItem", reward.Title);
-            Assert.Equal(["먼저: Wallet::Spend", "나중: Inventory::AddItem"], reward.Evidence.Select(e => e.Note));
+            Assert.Equal(["먼저: Wallet::Spend", "나중: Inventory::AddItem"], reward.EvidenceItems.Select(e => e.Note));
             Assert.Equal([RuleState.Ran, RuleState.Off, RuleState.Off, RuleState.Off, RuleState.Off, RuleState.Ran],
                          report.Runs.Select(r => r.State));
         }

@@ -56,8 +56,8 @@
             {
                 <div class="row"><span class="k">컴파일 옵션</span><span class="v">@(c.Cpp.CompileFrom == "vcxproj" ? "Visual Studio 프로젝트(.vcxproj)에서 읽음" : "compile_flags / 추측")</span></div>
             }
-            <label>분석 범위 <input class="mono" value="@string.Join(", ", c.Include)" @onchange="e => c.Include = SplitList(e.Value)" placeholder="비우면 전체 (예: Server/**)" /></label>
-            <label>제외 <input class="mono" value="@string.Join(", ", c.Exclude)" @onchange="e => c.Exclude = SplitList(e.Value)" placeholder="예: 3rd/**" /></label>
+            <label>분석 범위 <input class="mono" value="@string.Join(", ", c.IncludePatterns)" @onchange="e => c.IncludePatterns = SplitList(e.Value)" placeholder="비우면 전체 (예: Server/**)" /></label>
+            <label>제외 <input class="mono" value="@string.Join(", ", c.ExcludePatterns)" @onchange="e => c.ExcludePatterns = SplitList(e.Value)" placeholder="예: 3rd/**" /></label>
             <div class="row"><span class="k">@(c.Language == "csharp" ? ".cs" : ".cpp")</span><span class="v">@(suggestion.SourceCount)개</span></div>
 
             <div class="presets">
@@ -65,8 +65,8 @@
                 @foreach (var p in suggestion.Presets)
                 {
                     <label class="preset @(p.Matches == 0 ? "none" : "")">
-                        <input type="checkbox" checked="@p.Enabled" disabled="@(p.Matches == 0)"
-                               @onchange="e => p.Enabled = e.Value is true" />
+                        <input type="checkbox" checked="@p.IsEnabled" disabled="@(p.Matches == 0)"
+                               @onchange="e => p.IsEnabled = e.Value is true" />
                         <b>@p.Preset.Name</b> <span class="count">@(p.Matches)개</span>
                         <span class="desc">@p.Preset.Description</span>
                         @if (p.Samples.Count > 0)
@@ -81,7 +81,7 @@
             {
                 <p class="hint-line">· @n</p>
             }
-            @if (Workspace.TargetExists(c.Name))
+            @if (Workspace.HasTarget(c.Name))
             {
                 <label class="warn-line"><input type="checkbox" @bind="overwrite" /> 같은 이름(@c.Name)의 설정이 이미 있습니다. 덮어쓰기</label>
             }
@@ -112,7 +112,7 @@
     private bool overwrite;
 
     private bool CanSave => suggestion is not null && !string.IsNullOrWhiteSpace(suggestion.Config.Name) &&
-                            (overwrite || !Workspace.TargetExists(suggestion.Config.Name));
+                            (overwrite || !Workspace.HasTarget(suggestion.Config.Name));
 
     protected override void OnInitialized() => Browse("");
 
@@ -168,7 +168,7 @@
             return;
         }
         var config = suggestion.Config;
-        config.EntryPoints = suggestion.Presets.Where(p => p.Enabled).Select(p => p.Preset.ToRule()).ToList();
+        config.EntryPoints = suggestion.Presets.Where(p => p.IsEnabled).Select(p => p.Preset.ToRule()).ToList();
         // 규칙이 없으면 분석해도 빈 결과라 "저장하고 분석"만 막는다. 저장해 두고 json 에 규칙을 직접 적을 수 있게.
         if (config.EntryPoints.Count == 0 && analyze)
         {

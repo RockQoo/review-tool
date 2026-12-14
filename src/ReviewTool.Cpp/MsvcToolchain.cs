@@ -10,7 +10,7 @@ public sealed record MsvcToolchain(string ToolsVersion, IReadOnlyList<string> Sy
     public string CompatibilityVersion => ToolsVersion.Split('.') is [_, var minor, ..] ? $"19.{minor}" : "19.40";
 
     // Windows SDK include 아래에서 넘길 하위 폴더
-    private static readonly string[] SdkIncludeFolders = ["ucrt", "um", "shared", "winrt", "cppwinrt"];
+    private static readonly string[] s_sdkIncludeFolders = ["ucrt", "um", "shared", "winrt", "cppwinrt"];
 
     public static MsvcToolchain? Detect(List<string> diagnostics)
     {
@@ -63,7 +63,7 @@ public sealed record MsvcToolchain(string ToolsVersion, IReadOnlyList<string> Sy
                 .FirstOrDefault();
             if (sdk is not null)
             {
-                includes.AddRange(SdkIncludeFolders
+                includes.AddRange(s_sdkIncludeFolders
                     .Select(s => Path.Combine(sdk, s)).Where(Directory.Exists));
             }
         }

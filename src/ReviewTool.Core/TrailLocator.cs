@@ -33,7 +33,7 @@ public static class TrailLocator
     public static TrailBody Locate(TrailNode node, string root, ISourceSpanFinder finder,
                                    Func<string, string[]> readLines)
     {
-        if (node.External)
+        if (node.IsExternal)
         {
             return TrailBody.Of(TrailState.External, "분석 범위 밖 정의라 따라가지 않습니다");
         }
@@ -88,8 +88,8 @@ public static class TrailLocator
         }
         var end = Math.Min(span.EndLine, lines.Length);
         var full = TrailSource.Text(lines, span.StartLine, end);
-        var shown = lines.Skip(span.StartLine - 1).Take(Math.Min(end - span.StartLine + 1, MaxLines)).ToList();
-        return new TrailBody(TrailState.Same, span.StartLine, end, nameLine, nameCol, shown,
+        var shownLines = lines.Skip(span.StartLine - 1).Take(Math.Min(end - span.StartLine + 1, MaxLines)).ToList();
+        return new TrailBody(TrailState.Same, span.StartLine, end, nameLine, nameCol, shownLines,
                              CodeFingerprint.Signature(full), CodeFingerprint.Body(full));
     }
 }

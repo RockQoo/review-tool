@@ -67,12 +67,12 @@ public class FunctionBodyTests
     [Fact]
     public void 선언과_정의의_매개변수_이름이_달라도_같은_오버로드()
     {
-        var decl = FunctionBody.ParameterTypes(
+        var declTypes = FunctionBody.ParameterTypes(
             L("    void Run(const Packet& p, // 받은 패킷\n             int retry = 0);"), 0, 9);
-        var def = FunctionBody.ParameterTypes(L("void A::Run(const Packet &packet, int count)\n{\n}"), 0, 8);
-        var other = FunctionBody.ParameterTypes(L("void A::Run(const Packet& packet)\n{\n}"), 0, 8);
-        Assert.Equal(decl, def);
-        Assert.NotEqual(decl, other);
+        var defTypes = FunctionBody.ParameterTypes(L("void A::Run(const Packet &packet, int count)\n{\n}"), 0, 8);
+        var otherTypes = FunctionBody.ParameterTypes(L("void A::Run(const Packet& packet)\n{\n}"), 0, 8);
+        Assert.Equal(declTypes, defTypes);
+        Assert.NotEqual(declTypes, otherTypes);
     }
 
     [Fact]

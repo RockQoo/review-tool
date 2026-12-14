@@ -8,13 +8,14 @@ public sealed class EditorLauncher(ILogger<EditorLauncher> logger)
 {
     public sealed record Editor(string Id, string Name, string Executable);
 
-    private IReadOnlyList<Editor>? editors_;
+    private IReadOnlyList<Editor>? _editors;
 
-    public IReadOnlyList<Editor> Available => editors_ ??= Detect();
+    public IReadOnlyList<Editor> AvailableEditors => _editors ??= Detect();
 
     public string? Open(string editorId, string file, Int32 line)
     {
-        var editor = Available.FirstOrDefault(e => e.Id == editorId) ?? (Available.Count > 0 ? Available[0] : null);
+        var editor = AvailableEditors.FirstOrDefault(e => e.Id == editorId) ??
+                     (AvailableEditors.Count > 0 ? AvailableEditors[0] : null);
         if (editor is null)
         {
             return "Visual Studio 나 VS Code 를 찾지 못했습니다.";
@@ -68,7 +69,7 @@ public sealed class EditorLauncher(ILogger<EditorLauncher> logger)
 
     private static List<Editor> Detect()
     {
-        var list = new List<Editor>();
+        var editors = new List<Editor>();
         if (OperatingSystem.IsWindows())
         {
             var vswhere = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
@@ -79,7 +80,7 @@ public sealed class EditorLauncher(ILogger<EditorLauncher> logger)
                     RunFirstLine(vswhere, "-latest", "-prerelease", "-products", "*", "-property", "productPath");
                 if (devenv.EndsWith("devenv.exe", StringComparison.OrdinalIgnoreCase) && File.Exists(devenv))
                 {
-                    list.Add(new Editor("vs", "Visual Studio", devenv));
+                    editors.Add(new Editor("vs", "Visual Studio", devenv));
                 }
             }
         }
@@ -93,11 +94,11 @@ public sealed class EditorLauncher(ILogger<EditorLauncher> logger)
             var exe = Path.GetFullPath(Path.Combine(dir, "..", "Code.exe"));
             if (File.Exists(exe))
             {
-                list.Add(new Editor("vscode", "VS Code", exe));
+                editors.Add(new Editor("vscode", "VS Code", exe));
                 break;
             }
         }
-        return list;
+        return editors;
     }
 
     private static string RunFirstLine(string exe, params string[] args)

@@ -78,13 +78,13 @@ public sealed class ReviewLog
     // 진입점에서 닿는(분석 범위 안) 함수 중 지금 본문 기준으로 확인한 수
     public (Int32 Checked, Int32 Total) Progress(TraceGraph graph, TraceIndex index, string entryNodeId)
     {
-        var seen = new HashSet<string> { entryNodeId };
-        var queue = new Queue<string>(seen);
+        var seenIds = new HashSet<string> { entryNodeId };
+        var pendingIds = new Queue<string>(seenIds);
         var total = 0;
         var done = 0;
-        while (queue.Count > 0)
+        while (pendingIds.Count > 0)
         {
-            var id = queue.Dequeue();
+            var id = pendingIds.Dequeue();
             if (!graph.Nodes.TryGetValue(id, out var node) || node.Kind == NodeKind.External)
             {
                 continue;
@@ -96,16 +96,16 @@ public sealed class ReviewLog
             }
             foreach (var e in index.ChildrenOf(id))
             {
-                if (seen.Add(e.To))
+                if (seenIds.Add(e.To))
                 {
-                    queue.Enqueue(e.To);
+                    pendingIds.Enqueue(e.To);
                 }
             }
         }
         return (done, total);
     }
 
-    private static readonly JsonSerializerOptions Json = new()
+    private static readonly JsonSerializerOptions s_json = new()
     {
         WriteIndented = true,
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
@@ -119,7 +119,7 @@ public sealed class ReviewLog
         try
         {
             return File.Exists(path)
-                ? JsonSerializer.Deserialize<ReviewLog>(File.ReadAllText(path), Json) ?? new ReviewLog()
+                ? JsonSerializer.Deserialize<ReviewLog>(File.ReadAllText(path), s_json) ?? new ReviewLog()
                 : new ReviewLog();
         }
         catch (JsonException)
@@ -133,7 +133,7 @@ public sealed class ReviewLog
     {
         System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path)!);
         var temp = $"{path}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(this, Json));
+        File.WriteAllText(temp, JsonSerializer.Serialize(this, s_json));
         File.Move(temp, path, overwrite: true);
     }
 }

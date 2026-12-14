@@ -59,13 +59,15 @@ public static class SystemMap
     {
         var processes = new ProcessMap(graph);
         var entryNodes = graph.EntryPoints.Select(e => e.NodeId).ToHashSet();
-        var classOf = graph.Nodes.Values.Where(n => n.Kind != NodeKind.External).ToDictionary(n => n.Id, ClassOf);
-        var classes = classOf.GroupBy(kv => kv.Value).Select(g =>
+        var nodeClasses = graph.Nodes.Values.Where(n => n.Kind != NodeKind.External).ToDictionary(n => n.Id, ClassOf);
+        var classes = nodeClasses.GroupBy(kv => kv.Value).Select(classNodes =>
         {
-            var process = g.Select(kv => processes.OfFile(graph.Nodes[kv.Key].File))
-                .GroupBy(p => p).OrderByDescending(x => x.Count()).ThenBy(x => x.Key, StringComparer.Ordinal).First()
+            var process = classNodes.Select(kv => processes.OfFile(graph.Nodes[kv.Key].File))
+                .GroupBy(p => p).OrderByDescending(sameProcesses => sameProcesses.Count())
+                .ThenBy(sameProcesses => sameProcesses.Key, StringComparer.Ordinal).First()
                 .Key;
-            return new ClassBox(g.Key, process, g.Count(), g.Count(kv => entryNodes.Contains(kv.Key)));
+            return new ClassBox(classNodes.Key, process, classNodes.Count(),
+                                classNodes.Count(kv => entryNodes.Contains(kv.Key)));
         }).OrderBy(c => c.Process, StringComparer.Ordinal).ThenBy(c => c.Id, StringComparer.Ordinal).ToList();
 
         var links = new Dictionary<(string, string, string), (Int32 Count, SortedSet<string> Keys)>();
@@ -88,36 +90,37 @@ public static class SystemMap
         }
         foreach (var e in graph.Edges)
         {
-            if (classOf.TryGetValue(e.From, out var a) && classOf.TryGetValue(e.To, out var b))
+            if (nodeClasses.TryGetValue(e.From, out var a) && nodeClasses.TryGetValue(e.To, out var b))
             {
                 Add(a, b, e.Resolution == "Static" ? "call" : "guess", null);
             }
         }
-        var cross = graph.Channels.Where(c => c.CrossProcess).Select(c => c.Name).ToHashSet();
+        var cross = graph.Channels.Where(c => c.IsCrossProcess).Select(c => c.Name).ToHashSet();
         var receivers = graph.Messages.Where(m => m.Role == MessageRole.Receive && cross.Contains(m.Channel))
             .GroupBy(m => (m.Channel, m.Key))
-            .ToDictionary(g => g.Key, g => g.Select(m => m.NodeId).Distinct().ToList());
+            .ToDictionary(keyNodeIds => keyNodeIds.Key,
+                          keyNodeIds => keyNodeIds.Select(m => m.NodeId).Distinct().ToList());
         foreach (var s in graph.Messages.Where(m => m.Role == MessageRole.Send && cross.Contains(m.Channel)))
         {
-            if (!classOf.TryGetValue(s.NodeId, out var from))
+            if (!nodeClasses.TryGetValue(s.NodeId, out var from))
             {
                 continue;
             }
             foreach (var r in receivers.GetValueOrDefault((s.Channel, s.Key)) ?? [])
             {
-                if (classOf.TryGetValue(r, out var to))
+                if (nodeClasses.TryGetValue(r, out var to))
                 {
                     Add(from, to, "packet", s.Key);
                 }
             }
         }
-        var result =
+        var mapLinks =
             links.Select(kv => new Link(kv.Key.Item1, kv.Key.Item2, kv.Key.Item3, kv.Value.Count, [.. kv.Value.Keys]))
                 .ToList();
         var names =
             classes.Select(c => c.Process).Distinct().OrderBy(p => p.Length == 0).ThenBy(p => p, StringComparer.Ordinal)
                 .ToList();
-        return new Result(names, classes, result);
+        return new Result(names, classes, mapLinks);
     }
 
     // 진입점 하나가 거치는 클래스: 같은 프로세스 안 호출 + 여정으로 이어진 다른 프로세스의 처리
@@ -129,34 +132,34 @@ public static class SystemMap
             var journey = new Journey(graph, index).Build(entryNodeId);
             Collect(journey.Downstream, starts);
         }
-        var seen = new HashSet<string>();
-        var queue = new Queue<string>(starts.Where(graph.Nodes.ContainsKey));
-        foreach (var s in queue)
+        var seenIds = new HashSet<string>();
+        var pendingIds = new Queue<string>(starts.Where(graph.Nodes.ContainsKey));
+        foreach (var s in pendingIds)
         {
-            seen.Add(s);
+            seenIds.Add(s);
         }
-        while (queue.Count > 0 && seen.Count < 5000)
+        while (pendingIds.Count > 0 && seenIds.Count < 5000)
         {
-            foreach (var e in index.ChildrenOf(queue.Dequeue()))
+            foreach (var e in index.ChildrenOf(pendingIds.Dequeue()))
             {
-                if (seen.Add(e.To))
+                if (seenIds.Add(e.To))
                 {
-                    queue.Enqueue(e.To);
+                    pendingIds.Enqueue(e.To);
                 }
             }
         }
-        return seen.Select(id => ClassOf(graph.Nodes[id])).Where(c => c.Length > 0).ToHashSet();
+        return seenIds.Select(id => ClassOf(graph.Nodes[id])).Where(c => c.Length > 0).ToHashSet();
     }
 
-    private static void Collect(JourneyNode n, List<string> into)
+    private static void Collect(JourneyNode n, List<string> collectedIds)
     {
         if (n.Kind == JourneyKind.Station && n.NodeId.Length > 0)
         {
-            into.Add(n.NodeId);
+            collectedIds.Add(n.NodeId);
         }
         foreach (var c in n.Children)
         {
-            Collect(c, into);
+            Collect(c, collectedIds);
         }
     }
 }

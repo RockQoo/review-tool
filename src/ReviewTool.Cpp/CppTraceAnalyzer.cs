@@ -14,9 +14,9 @@ public sealed class CppTraceAnalyzer : ITraceAnalyzer
     // 범위 밖 헤더(3rd 등)는 "외부"로만 쓰므로 넣지 않는다.
     public IEnumerable<string> EnumerateInputs(TargetConfig config)
     {
-        var filter = GlobMatcher.Build(config.Include, config.Exclude);
+        var filter = GlobMatcher.Build(config.IncludePatterns, config.ExcludePatterns);
         foreach (var file in SourceFiles.Enumerate(config.Root, f => SourceFiles.IsCode(f) || IsBuildSetting(f),
-                                                   config.Exclude))
+                                                   config.ExcludePatterns))
         {
             var rel = Path.GetRelativePath(config.Root, file).Replace('\\', '/');
             if (IsBuildSetting(file) || filter(rel))
@@ -49,7 +49,7 @@ public sealed class CppTraceAnalyzer : ITraceAnalyzer
             AnalyzerVersion = typeof(CppTraceAnalyzer).Assembly.GetName().Version?.ToString() ?? "",
         };
 
-        var filter = GlobMatcher.Build(config.Include, config.Exclude);
+        var filter = GlobMatcher.Build(config.IncludePatterns, config.ExcludePatterns);
 
         // 신선도용 입력 지문은 분석 "전"에 찍는다. 분석 도중 바뀐 파일은 다음 확인에서 바뀐 것으로 잡힌다.
         progress?.Report(new AnalysisProgress("prepare", "입력 파일 기록 중"));
@@ -76,32 +76,32 @@ public sealed class CppTraceAnalyzer : ITraceAnalyzer
         var first = entries[0].File;
         await session.OpenAsync(first, cancellationToken);
         progress?.Report(new AnalysisProgress("index", "clangd 색인 중 (처음 한 번은 오래 걸림)"));
-        var indexed = await session.WaitForIndexAsync(TimeSpan.FromSeconds(8),
+        var isIndexed = await session.WaitForIndexAsync(TimeSpan.FromSeconds(8),
                                                       TimeSpan.FromSeconds(config.Cpp.IndexTimeoutSeconds),
                                                       cancellationToken);
         await session.CloseAsync(first, cancellationToken);
-        if (!indexed)
+        if (!isIndexed)
         {
             graph.Diagnostics.Add($"clangd 색인이 {config.Cpp.IndexTimeoutSeconds}초 안에 끝나지 않아 일부 호출이 빠졌을 수 있습니다.");
         }
 
         var walker = new CallTreeWalker(config, graph, session, filter);
-        var found = FindEntryPoints(config, filter);
-        progress?.Report(new AnalysisProgress("entry", $"진입점 후보 {found.Count}개"));
-        var groupPrefix = CommonDirectoryPrefix(found.Select(f => f.RelativeFile));
+        var candidates = FindEntryPoints(config, filter);
+        progress?.Report(new AnalysisProgress("entry", $"진입점 후보 {candidates.Count}개"));
+        var groupPrefix = CommonDirectoryPrefix(candidates.Select(f => f.RelativeFile));
         var projectDirs = ProjectDirectories(config);
 
         var done = 0;
         var registrations = new List<LinkPass.Registration>();
         var fileLines = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
         string[] ReadLines(string path) =>
-            fileLines.TryGetValue(path, out var l)
-                ? l
+            fileLines.TryGetValue(path, out var cachedLines)
+                ? cachedLines
                 : fileLines[path] = File.Exists(path) ? File.ReadAllLines(path) : [];
-        foreach (var candidate in found)
+        foreach (var candidate in candidates)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            progress?.Report(new AnalysisProgress("trace", candidate.Method, done++, found.Count));
+            progress?.Report(new AnalysisProgress("trace", candidate.Method, done++, candidates.Count));
             var root = await walker.ResolveEntryAsync(candidate, cancellationToken);
             if (root is null)
             {
@@ -109,8 +109,8 @@ public sealed class CppTraceAnalyzer : ITraceAnalyzer
                 continue;
             }
             // 디스패처 연결용: 이 진입점을 등록한 줄의 받는 쪽(X.Register(..) 의 X)
-            var regLine = ReadLines(candidate.File) is var rl && candidate.Line <= rl.Length
-                ? rl[candidate.Line - 1]
+            var regLine = ReadLines(candidate.File) is var regLines && candidate.Line <= regLines.Length
+                ? regLines[candidate.Line - 1]
                 : "";
             if (LinkPass.RegistrationReceiver(regLine, candidate.Column) is { } receiver)
             {
@@ -170,7 +170,7 @@ public sealed class CppTraceAnalyzer : ITraceAnalyzer
             graph.Diagnostics.Add($"클래스 선언을 찾지 못함 {types.Missing}개 (템플릿·매크로로 만든 클래스일 수 있음)");
         }
 
-        if (walker.NodeLimitHit)
+        if (walker.HasHitNodeLimit)
         {
             graph.Diagnostics.Add($"노드 수 제한({config.MaxNodes})에 걸려 일부를 펼치지 않았습니다.");
         }
@@ -200,14 +200,14 @@ public sealed class CppTraceAnalyzer : ITraceAnalyzer
             {
                 Name = c.Name,
                 Pattern = c.Register,
-                Kind = c.CrossProcess ? EntryKind.Packet : EntryKind.Message,
+                Kind = c.IsCrossProcess ? EntryKind.Packet : EntryKind.Message,
             });
         var rules = config.EntryPoints.Concat(channelRules)
             .Select(rule => (Rule: rule, Regex: new Regex(rule.Pattern, RegexOptions.Multiline),
                              Files: rule.Files.Count > 0 ? GlobMatcher.Build(rule.Files, []) : (_ => true)))
             .ToList();
-        var perRule = rules.Select(_ => new List<EntryCandidate>()).ToList();
-        foreach (var file in SourceFiles.Enumerate(config.Root, SourceFiles.IsCode, config.Exclude))
+        var candidateLists = rules.Select(_ => new List<EntryCandidate>()).ToList();
+        foreach (var file in SourceFiles.Enumerate(config.Root, SourceFiles.IsCode, config.ExcludePatterns))
         {
             var rel = Path.GetRelativePath(config.Root, file).Replace('\\', '/');
             if (!filter(rel))
@@ -233,15 +233,15 @@ public sealed class CppTraceAnalyzer : ITraceAnalyzer
                     }
                     lineStarts ??= LineStarts(text);
                     // 매크로 규칙은 매크로 이름(일치 시작) 위치를 노드 위치로 쓴다. 본문은 그 뒤 중괄호에서 찾는다.
-                    var (line, col) = ToLineColumn(lineStarts, rule.Macro ? m.Index : method.Index);
-                    perRule[r].Add(new EntryCandidate(rule, file, rel, line, col, method.Value,
+                    var (line, col) = ToLineColumn(lineStarts, rule.IsMacro ? m.Index : method.Index);
+                    candidateLists[r].Add(new EntryCandidate(rule, file, rel, line, col, method.Value,
                         m.Groups["class"].Success ? m.Groups["class"].Value : null,
                         m.Groups["label"].Success ? m.Groups["label"].Value
                         : m.Groups["key"].Success ? m.Groups["key"].Value : null));
                 }
             }
         }
-        return perRule.SelectMany(x => x).ToList();
+        return candidateLists.SelectMany(ruleCandidates => ruleCandidates).ToList();
     }
 
     internal static Int32[] LineStarts(string text)
@@ -287,11 +287,11 @@ public sealed class CppTraceAnalyzer : ITraceAnalyzer
         }
         var signatureEnd = node.Code.IndexOf('{');
         var signature = signatureEnd > 0 ? node.Code[..signatureEnd] : node.Code;
-        var packet = PacketParam.Match(signature);
+        var packet = s_packetParam.Match(signature);
         return packet.Success ? packet.Groups[1].Value : candidate.Method;
     }
 
-    private static readonly Regex PacketParam =
+    private static readonly Regex s_packetParam =
         new(@"const\s+(?:\w+::)*([A-Z]\d?2[A-Z]\w+|[A-Z]2[A-Z]\w+)\s*&", RegexOptions.Compiled);
 
     // 묶음 = "프로젝트 / 클래스". 프로젝트는 파일에서 가장 가까운 빌드 프로젝트 폴더(vcxproj·CMakeLists.txt 가 있는 곳,
@@ -317,7 +317,7 @@ public sealed class CppTraceAnalyzer : ITraceAnalyzer
         SourceFiles.Enumerate(config.Root, f => CompileDatabase.IsVcxproj(f) ||
                                                 Path.GetFileName(f)
                                                     .Equals("CMakeLists.txt", StringComparison.OrdinalIgnoreCase),
-                              config.Exclude)
+                              config.ExcludePatterns)
             .Select(f => Path.GetRelativePath(config.Root, Path.GetDirectoryName(f)!).Replace('\\', '/'))
             .Where(d => d != ".")
             .ToHashSet(StringComparer.OrdinalIgnoreCase);

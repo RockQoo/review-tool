@@ -13,33 +13,33 @@ namespace ReviewTool.Cpp;
 internal sealed class CallTreeWalker(TargetConfig config, TraceGraph graph, ClangdSession session,
                                      Func<string, bool> filter)
 {
-    private readonly Dictionary<string, JsonObject> items_ = [];
-    private readonly Dictionary<string, string> idBySymbol_ = [];
+    private readonly Dictionary<string, JsonObject> _items = [];
+    private readonly Dictionary<string, string> _symbolIds = [];
     // 심볼 ID 를 다른 정의와 나눠 가진 노드(여러 실행 파일의 main 등). 색인이 호출을 합쳐 주므로 제 본문 안 호출만 쓴다.
-    private readonly HashSet<string> sharedSymbol_ = [];
+    private readonly HashSet<string> _sharedSymbols = [];
     // 매크로가 만든 진입점(gtest TEST 등). 색인에 이 함수의 호출이 일부만 남아(실측) outgoingCalls 대신 본문을 직접 훑는다.
-    private readonly HashSet<string> macroBodies_ = [];
+    private readonly HashSet<string> _macroBodies = [];
     // 정의 위치(uri|줄|이름) → 한정 이름. 테스트마다 같은 함수를 부르므로 색인 조회를 한 번만 한다. 못 찾은 것은 null.
-    private readonly Dictionary<string, string?> qualified_ = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string?> _qualifiedNames = new(StringComparer.Ordinal);
     // 정의 위치(파일|줄|열|호출 글자) → 그 함수의 item. 없으면 null(함수가 아닌 이름).
-    private readonly Dictionary<string, JsonObject?> callee_ = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, JsonObject?> _callees = new(StringComparer.OrdinalIgnoreCase);
     // 펼친 노드와 그때의 깊이. 다른 진입점에서 더 얕게 닿으면 남은 깊이만큼 아래를 다시 따라간다
     // (진입점 처리 순서에 따라 결과가 달라지지 않게).
-    private readonly Dictionary<string, Int32> expandedDepth_ = [];
-    private readonly Dictionary<string, List<string>> children_ = [];
-    private readonly Dictionary<(string, string), TraceEdge> edges_ = [];
-    private readonly Regex[] hide_ = config.HideCallees.Select(p => new Regex(p)).ToArray();
-    private readonly Dictionary<string, string[]> fileCache_ = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Int32> _expandedDepths = [];
+    private readonly Dictionary<string, List<string>> _children = [];
+    private readonly Dictionary<(string, string), TraceEdge> _edges = [];
+    private readonly Regex[] _hidePatterns = config.HideCallees.Select(p => new Regex(p)).ToArray();
+    private readonly Dictionary<string, string[]> _fileLines = new(StringComparer.OrdinalIgnoreCase);
     // 선언 위치로 받은 item 을 정의 위치로 옮겨야 하는 노드. outgoingCalls 의 fromRanges 는 item 이
     // 가리키는 파일 기준으로만 나오므로, 헤더 선언 item 으로 물으면 호출 위치가 비어 버린다.
-    private readonly Dictionary<string, (string Path, Int32 Line0, Int32 Col)> relocate_ = [];
+    private readonly Dictionary<string, (string Path, Int32 Line0, Int32 Col)> _relocations = [];
 
     public List<string> Failures { get; } = [];
-    public bool NodeLimitHit { get; private set; }
+    public bool HasHitNodeLimit { get; private set; }
 
     public async Task<string?> ResolveEntryAsync(CppTraceAnalyzer.EntryCandidate candidate, CancellationToken ct)
     {
-        if (candidate.Rule.Macro)
+        if (candidate.Rule.IsMacro)
         {
             return await AddMacroEntryAsync(candidate, ct);
         }
@@ -88,7 +88,7 @@ internal sealed class CallTreeWalker(TargetConfig config, TraceGraph graph, Clan
             ["range"] = new JsonObject { ["start"] = position.DeepClone(), ["end"] = position.DeepClone() },
             ["selectionRange"] = new JsonObject { ["start"] = position.DeepClone(), ["end"] = position.DeepClone() },
         };
-        var id = await AddNodeAsync(item, ct, macroDefined: true);
+        var id = await AddNodeAsync(item, ct, isMacroDefined: true);
         if (graph.Nodes[id].Stop == StopReason.NoDefinition)
         {
             Failures.Add($"매크로 진입점의 본문을 찾지 못함: {candidate.RelativeFile}:{candidate.Line} {candidate.Method}");
@@ -99,12 +99,12 @@ internal sealed class CallTreeWalker(TargetConfig config, TraceGraph graph, Clan
     public async Task WalkAsync(string rootId, CancellationToken ct)
     {
         // 너비 우선: 깊이 제한에 걸려도 얕은 쪽이 먼저 다 채워진다.
-        var queue = new Queue<(string Id, Int32 Depth)>();
-        queue.Enqueue((rootId, 0));
-        while (queue.Count > 0)
+        var pendingNodes = new Queue<(string Id, Int32 Depth)>();
+        pendingNodes.Enqueue((rootId, 0));
+        while (pendingNodes.Count > 0)
         {
             ct.ThrowIfCancellationRequested();
-            var (id, depth) = queue.Dequeue();
+            var (id, depth) = pendingNodes.Dequeue();
             var node = graph.Nodes[id];
             if (node.Stop is StopReason.External or StopReason.Hidden or StopReason.NoDefinition or StopReason.Failed)
             {
@@ -112,22 +112,22 @@ internal sealed class CallTreeWalker(TargetConfig config, TraceGraph graph, Clan
             }
             if (depth >= config.MaxDepth)
             {
-                if (!expandedDepth_.ContainsKey(id))
+                if (!_expandedDepths.ContainsKey(id))
                 {
                     // 다른 진입점에서 더 얕게 닿으면 그때 펼친다
                     node.Stop = StopReason.DepthLimit;
                 }
                 continue;
             }
-            if (expandedDepth_.TryGetValue(id, out var seenDepth))
+            if (_expandedDepths.TryGetValue(id, out var seenDepth))
             {
                 // 이미 펼쳤다. 이번이 더 얕으면 아래쪽을 남은 깊이만큼 다시 따라간다(호출 목록은 이미 있음).
                 if (depth < seenDepth)
                 {
-                    expandedDepth_[id] = depth;
-                    foreach (var child in children_.GetValueOrDefault(id) ?? [])
+                    _expandedDepths[id] = depth;
+                    foreach (var child in _children.GetValueOrDefault(id) ?? [])
                     {
-                        queue.Enqueue((child, depth + 1));
+                        pendingNodes.Enqueue((child, depth + 1));
                     }
                 }
                 continue;
@@ -135,21 +135,21 @@ internal sealed class CallTreeWalker(TargetConfig config, TraceGraph graph, Clan
             if (graph.Nodes.Count >= config.MaxNodes)
             {
                 node.Stop = StopReason.NodeLimit;
-                NodeLimitHit = true;
+                HasHitNodeLimit = true;
                 continue;
             }
-            expandedDepth_[id] = depth;
+            _expandedDepths[id] = depth;
             node.Stop = null;
 
             JsonArray calls;
             try
             {
-                if (relocate_.Remove(id, out var def))
+                if (_relocations.Remove(id, out var def))
                 {
                     await RelocateItemAsync(id, def, ct);
                 }
-                calls = macroBodies_.Contains(id) ? await BodyCallsAsync(node, ct)
-                                                  : await session.OutgoingCallsAsync(items_[id], ct);
+                calls = _macroBodies.Contains(id) ? await BodyCallsAsync(node, ct)
+                                                  : await session.OutgoingCallsAsync(_items[id], ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -159,19 +159,19 @@ internal sealed class CallTreeWalker(TargetConfig config, TraceGraph graph, Clan
             }
 
             // 소스 순서대로 보이도록 첫 호출 위치로 정렬
-            var ordered = calls.OfType<JsonObject>()
+            var orderedCalls = calls.OfType<JsonObject>()
                 .Select(c => (Call: c, First: FirstRange(c)))
                 .OrderBy(c => c.First.Line).ThenBy(c => c.First.Character)
                 .ToList();
-            var kids = children_[id] = [];
+            var kids = _children[id] = [];
             var skipped = 0;
-            foreach (var (call, _) in ordered)
+            foreach (var (call, _) in orderedCalls)
             {
                 if (call["to"] is not JsonObject to)
                 {
                     continue;
                 }
-                if (sharedSymbol_.Contains(id) && !InBody(call, node))
+                if (_sharedSymbols.Contains(id) && !IsInBody(call, node))
                 {
                     continue;
                 }
@@ -202,12 +202,12 @@ internal sealed class CallTreeWalker(TargetConfig config, TraceGraph graph, Clan
                         edge.CallSites.Add(site);
                     }
                 }
-                queue.Enqueue((childId, depth + 1));
+                pendingNodes.Enqueue((childId, depth + 1));
             }
             if (skipped > 0)
             {
                 node.Stop = StopReason.NodeLimit;
-                NodeLimitHit = true;
+                HasHitNodeLimit = true;
                 Failures.Add($"노드 수 제한으로 {node.Name} 의 호출 {skipped}개를 생략함");
             }
         }
@@ -216,7 +216,7 @@ internal sealed class CallTreeWalker(TargetConfig config, TraceGraph graph, Clan
     private bool IsKnown(JsonObject item)
     {
         var symbol = item["data"]?.GetValue<string>();
-        if (symbol is not null && idBySymbol_.ContainsKey(symbol))
+        if (symbol is not null && _symbolIds.ContainsKey(symbol))
         {
             return true;
         }
@@ -233,15 +233,15 @@ internal sealed class CallTreeWalker(TargetConfig config, TraceGraph graph, Clan
             return;
         }
         // 정의 위치에서 다시 받은 심볼이 원래 것과 같아야 한다(다른 오버로드로 바뀌면 안 됨)
-        var original = items_[id]["data"]?.GetValue<string>();
+        var original = _items[id]["data"]?.GetValue<string>();
         var relocated = moved["data"]?.GetValue<string>();
         if (original is not null && relocated is not null && original != relocated)
         {
             Failures.Add($"정의 위치의 심볼이 달라 옮기지 않음: {graph.Nodes[id].Name} ({def.Path}:{def.Line0 + 1})");
             return;
         }
-        moved["detail"] ??= items_[id]["detail"]?.DeepClone();
-        items_[id] = moved;
+        moved["detail"] ??= _items[id]["detail"]?.DeepClone();
+        _items[id] = moved;
     }
 
     private async Task<JsonObject?> PrepareAtAsync(string path, Int32 line0, Int32 col, CancellationToken ct)
@@ -261,7 +261,7 @@ internal sealed class CallTreeWalker(TargetConfig config, TraceGraph graph, Clan
     public Int32 PruneSharedSymbols()
     {
         var removed = 0;
-        foreach (var id in sharedSymbol_)
+        foreach (var id in _sharedSymbols)
         {
             var node = graph.Nodes[id];
             foreach (var edge in graph.Edges.Where(e => e.From == id).ToList())
@@ -270,7 +270,7 @@ internal sealed class CallTreeWalker(TargetConfig config, TraceGraph graph, Clan
                 if (edge.CallSites.Count == 0)
                 {
                     graph.Edges.Remove(edge);
-                    edges_.Remove((edge.From, edge.To));
+                    _edges.Remove((edge.From, edge.To));
                     removed++;
                 }
             }
@@ -286,17 +286,17 @@ internal sealed class CallTreeWalker(TargetConfig config, TraceGraph graph, Clan
         // 정의 위치(PathUri.ToPath)와 같은 모양으로 맞춘다. 구분자가 섞이면 같은 파일을 다른 파일로 보고 열린 문서를 닫아 버린다.
         var path = Path.GetFullPath(Path.Combine(config.Root, node.File));
         var lines = ReadLines(path);
-        var result = new JsonArray();
-        var byCallee = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+        var mergedCalls = new JsonArray();
+        var calleeCalls = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
         await session.OpenAsync(path, ct);
         try
         {
             foreach (var (line, code) in BodyLines(lines, node.StartLine, node.EndLine))
             {
-                foreach (Match m in CallSite.Matches(code))
+                foreach (Match m in s_callSite.Matches(code))
                 {
                     var at = m.Groups["at"];
-                    if (NotACall.Contains(at.Value) || MacroName.IsMatch(at.Value))
+                    if (s_nonCallNames.Contains(at.Value) || s_macroName.IsMatch(at.Value))
                     {
                         continue;
                     }
@@ -311,12 +311,12 @@ internal sealed class CallTreeWalker(TargetConfig config, TraceGraph graph, Clan
                     var start = (item["selectionRange"] ?? item["range"])?["start"];
                     var key = item["data"]?.GetValue<string>() ??
                               $"{item["uri"]}|{start?["line"]}|{start?["character"]}|{item["name"]}";
-                    if (!byCallee.TryGetValue(key, out var call))
+                    if (!calleeCalls.TryGetValue(key, out var call))
                     {
                         // 응답 배열에 붙어 있는 노드라 복사해서 넣는다(JsonNode 는 부모를 하나만 가진다)
                         call = new JsonObject { ["to"] = item.DeepClone(), ["fromRanges"] = new JsonArray() };
-                        byCallee[key] = call;
-                        result.Add(call);
+                        calleeCalls[key] = call;
+                        mergedCalls.Add(call);
                     }
                     call["fromRanges"]!.AsArray().Add(new JsonObject
                     {
@@ -330,7 +330,7 @@ internal sealed class CallTreeWalker(TargetConfig config, TraceGraph graph, Clan
         {
             await session.CloseAsync(path, ct);
         }
-        return result;
+        return mergedCalls;
     }
 
     // 본문의 한 위치가 부르는 함수의 item. 호출 위치에서 바로 prepare 하면 연산자(<<)는 빈 답이고, 멤버 함수는 헤더 선언을 줘서
@@ -346,12 +346,12 @@ internal sealed class CallTreeWalker(TargetConfig config, TraceGraph graph, Clan
         }
         // 테스트마다 같은 함수를 부른다. 정의 위치마다 한 번만 묻는다(정의 파일을 열 때마다 clangd 가 다시 해석해 느리다).
         var cacheKey = $"{def.Value.Path}|{def.Value.Line0}|{def.Value.Col}|{token}";
-        if (callee_.TryGetValue(cacheKey, out var cached))
+        if (_callees.TryGetValue(cacheKey, out var cached))
         {
             return cached?.DeepClone() as JsonObject;
         }
         var resolved = await ResolveCalleeAsync(path, def.Value, token, ct);
-        callee_[cacheKey] = resolved?.DeepClone() as JsonObject;
+        _callees[cacheKey] = resolved?.DeepClone() as JsonObject;
         return resolved;
     }
 
@@ -389,7 +389,7 @@ internal sealed class CallTreeWalker(TargetConfig config, TraceGraph graph, Clan
         var uri = item["uri"]!.GetValue<string>();
         var line = (item["selectionRange"] ?? item["range"])!["start"]!["line"]!.GetValue<Int32>();
         var key = $"{uri}|{line}|{name}";
-        if (qualified_.TryGetValue(key, out var cached))
+        if (_qualifiedNames.TryGetValue(key, out var cached))
         {
             if (cached is not null)
             {
@@ -397,7 +397,7 @@ internal sealed class CallTreeWalker(TargetConfig config, TraceGraph graph, Clan
             }
             return;
         }
-        qualified_[key] = null;
+        _qualifiedNames[key] = null;
         try
         {
             foreach (var s in (await session.WorkspaceSymbolAsync(name, ct)).OfType<JsonObject>())
@@ -406,7 +406,7 @@ internal sealed class CallTreeWalker(TargetConfig config, TraceGraph graph, Clan
                     s["location"]?["range"]?["start"]?["line"]?.GetValue<Int32>() == line &&
                     s["containerName"]?.GetValue<string>() is { Length: > 0 } container)
                 {
-                    item["detail"] = qualified_[key] = $"{container}::{name}";
+                    item["detail"] = _qualifiedNames[key] = $"{container}::{name}";
                     return;
                 }
             }
@@ -419,7 +419,7 @@ internal sealed class CallTreeWalker(TargetConfig config, TraceGraph graph, Clan
 
     // 호출처럼 보이는 곳: 이름(템플릿 인자 허용, 중첩 Box<Box<int>> 포함) 뒤 '(' , 또는 스트림 연산자 << >>.
     // 템플릿 인자는 균형 그룹으로 < > 짝을 맞춘다. 그래서 Foo<A<B>>( 의 닫는 >> 는 이름 쪽에 먹혀 연산자로 잡히지 않는다.
-    private static readonly Regex CallSite = new(
+    private static readonly Regex s_callSite = new(
         @"(?<at>\b[A-Za-z_]\w*)\s*(?:<(?>[^<>()]+|<(?<d>)|>(?<-d>))*(?(d)(?!))>)?\s*\(|(?<at><<|>>)",
         RegexOptions.Compiled);
 
@@ -428,39 +428,39 @@ internal sealed class CallTreeWalker(TargetConfig config, TraceGraph graph, Clan
     internal static IEnumerable<(Int32 Line, string Code)> BodyLines(string[] lines, Int32 startLine, Int32 endLine)
     {
         var depth = 0;
-        var started = false;
-        var inBlockComment = false;
+        var hasStarted = false;
+        var isInBlockComment = false;
         for (var line = startLine; line <= Math.Min(endLine, lines.Length); line++)
         {
-            var text = CodeOnly(lines[line - 1], ref inBlockComment);
-            var code = (line == startLine ? BlankMacroHead(text) : text).ToCharArray();
-            for (var i = 0; i < code.Length; i++)
+            var text = CodeOnly(lines[line - 1], ref isInBlockComment);
+            var codeChars = (line == startLine ? BlankMacroHead(text) : text).ToCharArray();
+            for (var i = 0; i < codeChars.Length; i++)
             {
-                if (!started)
+                if (!hasStarted)
                 {
-                    if (code[i] == '{')
+                    if (codeChars[i] == '{')
                     {
-                        started = true;
+                        hasStarted = true;
                         depth = 1;
                     }
                     else
                     {
-                        code[i] = ' ';
+                        codeChars[i] = ' ';
                     }
                     continue;
                 }
-                if (code[i] == '{')
+                if (codeChars[i] == '{')
                 {
                     depth++;
                 }
-                else if (code[i] == '}' && --depth == 0)
+                else if (codeChars[i] == '}' && --depth == 0)
                 {
-                    Array.Fill(code, ' ', i + 1, code.Length - i - 1);
-                    yield return (line, new string(code));
+                    Array.Fill(codeChars, ' ', i + 1, codeChars.Length - i - 1);
+                    yield return (line, new string(codeChars));
                     yield break;
                 }
             }
-            yield return (line, new string(code));
+            yield return (line, new string(codeChars));
         }
     }
 
@@ -484,33 +484,33 @@ internal sealed class CallTreeWalker(TargetConfig config, TraceGraph graph, Clan
         return new string(' ', code.Length);
     }
     // 대문자와 _ 만으로 된 이름은 매크로(EXPECT_EQ 등)로 보고 묻지 않는다. 인자 안의 호출은 따로 잡힌다.
-    private static readonly Regex MacroName = new(@"^[A-Z][A-Z0-9_]+$", RegexOptions.Compiled);
-    private static readonly HashSet<string> NotACall =
+    private static readonly Regex s_macroName = new(@"^[A-Z][A-Z0-9_]+$", RegexOptions.Compiled);
+    private static readonly HashSet<string> s_nonCallNames =
         ["if", "for", "while", "switch", "return", "sizeof", "alignof", "decltype", "catch", "static_cast",
          "reinterpret_cast", "const_cast", "dynamic_cast", "noexcept", "requires", "co_await", "co_return"];
 
     // 문자열·문자 리터럴과 주석(//, /* */)을 공백으로 바꾼다(열 위치는 그대로). 그 안의 "Foo(" 나 중괄호를 코드로 보지 않게.
     internal static string CodeOnly(string line)
     {
-        var inBlockComment = false;
-        return CodeOnly(line, ref inBlockComment);
+        var isInBlockComment = false;
+        return CodeOnly(line, ref isInBlockComment);
     }
 
     // 여러 줄 블록 주석용: inBlockComment 는 앞 줄에서 열린 /* 가 아직 안 닫혔는지. 이 줄 끝의 상태로 바꿔 돌려준다.
-    internal static string CodeOnly(string line, ref bool inBlockComment)
+    internal static string CodeOnly(string line, ref bool isInBlockComment)
     {
         var chars = line.ToCharArray();
         var quote = '\0';
         for (var i = 0; i < chars.Length; i++)
         {
             var c = chars[i];
-            if (inBlockComment)
+            if (isInBlockComment)
             {
                 if (c == '*' && i + 1 < chars.Length && chars[i + 1] == '/')
                 {
                     chars[i] = chars[i + 1] = ' ';
                     i++;
-                    inBlockComment = false;
+                    isInBlockComment = false;
                 }
                 else
                 {
@@ -552,7 +552,7 @@ internal sealed class CallTreeWalker(TargetConfig config, TraceGraph graph, Clan
             {
                 chars[i] = chars[i + 1] = ' ';
                 i++;
-                inBlockComment = true;
+                isInBlockComment = true;
             }
         }
         return new string(chars);
@@ -574,7 +574,7 @@ internal sealed class CallTreeWalker(TargetConfig config, TraceGraph graph, Clan
         return start < quote && char.IsAsciiDigit(chars[start]);
     }
 
-    private static bool InBody(JsonObject call, TraceNode node) =>
+    private static bool IsInBody(JsonObject call, TraceNode node) =>
         call["fromRanges"]?.AsArray().OfType<JsonObject>().Any(r =>
             r["start"]?["line"]?.GetValue<Int32>() + 1 is { } l && l >= node.StartLine && l <= node.EndLine) == true;
 
@@ -588,18 +588,18 @@ internal sealed class CallTreeWalker(TargetConfig config, TraceGraph graph, Clan
 
     private TraceEdge GetEdge(string from, string to)
     {
-        if (!edges_.TryGetValue((from, to), out var edge))
+        if (!_edges.TryGetValue((from, to), out var edge))
         {
             edge = new TraceEdge { From = from, To = to };
-            edges_[(from, to)] = edge;
+            _edges[(from, to)] = edge;
             graph.Edges.Add(edge);
         }
         return edge;
     }
 
     // macroDefined: 매크로가 만든 진입점. 심볼 ID 를 같은 매크로의 다른 함수와 나눠 가지므로 위치(파일:줄)로 노드를 가르고
-    // 제 본문 안 호출만 쓴다(sharedSymbol_). 심볼 → 노드 표에는 넣지 않는다(다른 함수가 이 노드로 합쳐지지 않게).
-    private async Task<string> AddNodeAsync(JsonObject item, CancellationToken ct, bool macroDefined = false)
+    // 제 본문 안 호출만 쓴다(_sharedSymbols). 심볼 → 노드 표에는 넣지 않는다(다른 함수가 이 노드로 합쳐지지 않게).
+    private async Task<string> AddNodeAsync(JsonObject item, CancellationToken ct, bool isMacroDefined = false)
     {
         var name = item["name"]!.GetValue<string>();
         var qualified = item["detail"]?.GetValue<string>() is { Length: > 0 } d ? d : name;
@@ -608,37 +608,37 @@ internal sealed class CallTreeWalker(TargetConfig config, TraceGraph graph, Clan
         var sel = (item["selectionRange"] ?? item["range"])!["start"]!;
         var line0 = sel["line"]!.GetValue<Int32>();
         var col = sel["character"]!.GetValue<Int32>();
-        var inside = IsInside(path, out var rel);
+        var isInside = IsInside(path, out var rel);
 
-        var split = macroDefined;
-        if (!macroDefined && symbol is not null && idBySymbol_.TryGetValue(symbol, out var known))
+        var shouldSplit = isMacroDefined;
+        if (!isMacroDefined && symbol is not null && _symbolIds.TryGetValue(symbol, out var known))
         {
             // 프로세스마다 있는 main 처럼 다른 파일에 정의가 또 있으면 심볼 ID 가 같아도 다른 함수다.
             var first = graph.Nodes[known];
-            if (!inside || first.Kind == NodeKind.External ||
+            if (!isInside || first.Kind == NodeKind.External ||
                 string.Equals(first.File, rel, StringComparison.OrdinalIgnoreCase) ||
                 !FunctionBody.Find(ReadLines(path), line0, col).HasBody)
             {
                 return known;
             }
-            split = true;
-            sharedSymbol_.Add(known);
+            shouldSplit = true;
+            _sharedSymbols.Add(known);
         }
 
         // 범위 밖 함수는 템플릿 인스턴스마다 심볼이 달라 같은 이름이 줄줄이 생긴다. 이름 하나로 합친다.
-        var id = !inside ? $"ext:{qualified}"
-               : macroDefined ? $"{qualified}@{rel}:{line0 + 1}"
-               : split ? $"{qualified}@{symbol}@{rel}"
+        var id = !isInside ? $"ext:{qualified}"
+               : isMacroDefined ? $"{qualified}@{rel}:{line0 + 1}"
+               : shouldSplit ? $"{qualified}@{symbol}@{rel}"
                : symbol is not null ? $"{qualified}@{symbol}"
                : $"{qualified}@{rel}:{line0 + 1}";
         // 매크로 노드는 BodyCallsAsync 가 처음부터 제 본문 호출만 만들므로 공유 심볼 후처리(간선 전체 재검색)에 넣지 않는다
-        if (split && !macroDefined)
+        if (shouldSplit && !isMacroDefined)
         {
-            sharedSymbol_.Add(id);
+            _sharedSymbols.Add(id);
         }
-        if (macroDefined)
+        if (isMacroDefined)
         {
-            macroBodies_.Add(id);
+            _macroBodies.Add(id);
         }
         if (graph.Nodes.ContainsKey(id))
         {
@@ -652,7 +652,7 @@ internal sealed class CallTreeWalker(TargetConfig config, TraceGraph graph, Clan
             Kind = KindOf(item),
         };
 
-        if (!inside)
+        if (!isInside)
         {
             node.Kind = NodeKind.External;
             node.File = path;
@@ -662,7 +662,7 @@ internal sealed class CallTreeWalker(TargetConfig config, TraceGraph graph, Clan
         else
         {
             var body = FunctionBody.Find(ReadLines(path), line0, col);
-            if (!body.HasBody && !macroDefined)
+            if (!body.HasBody && !isMacroDefined)
             {
                 // 선언 위치였다 → 색인에서 정의를 찾는다(매크로 진입점은 색인에 없으므로 찾지 않는다)
                 var def = await FindDefinitionAsync(name, qualified, (path, line0, col), ct);
@@ -674,7 +674,7 @@ internal sealed class CallTreeWalker(TargetConfig config, TraceGraph graph, Clan
                         path = def.Value.Path;
                         rel = defRel;
                         body = defBody;
-                        relocate_[id] = def.Value;
+                        _relocations[id] = def.Value;
                     }
                 }
             }
@@ -685,25 +685,25 @@ internal sealed class CallTreeWalker(TargetConfig config, TraceGraph graph, Clan
             var count = Math.Max(0, Math.Min(body.EndLine, lines.Length) - body.StartLine + 1);
             var take = Math.Min(count, config.MaxCodeLines);
             node.Code = string.Join('\n', lines.Skip(body.StartLine - 1).Take(take));
-            node.CodeTruncated = take < count;
-            var full = node.CodeTruncated ? string.Join('\n', lines.Skip(body.StartLine - 1).Take(count)) : node.Code;
+            node.IsCodeTruncated = take < count;
+            var full = node.IsCodeTruncated ? string.Join('\n', lines.Skip(body.StartLine - 1).Take(count)) : node.Code;
             node.Signature = CodeFingerprint.Signature(full);
             node.BodyHash = CodeFingerprint.Body(full);
             if (!body.HasBody)
             {
                 node.Stop = StopReason.NoDefinition;
             }
-            if (hide_.Any(r => r.IsMatch(qualified)))
+            if (_hidePatterns.Any(r => r.IsMatch(qualified)))
             {
                 node.Stop = StopReason.Hidden;
             }
         }
 
         graph.Nodes[id] = node;
-        items_[id] = item;
-        if (symbol is not null && !split)
+        _items[id] = item;
+        if (symbol is not null && !shouldSplit)
         {
-            idBySymbol_[symbol] = id;
+            _symbolIds[symbol] = id;
         }
         return id;
     }
@@ -730,7 +730,7 @@ internal sealed class CallTreeWalker(TargetConfig config, TraceGraph graph, Clan
         foreach (var s in symbols.OfType<JsonObject>())
         {
             if (s["name"]?.GetValue<string>() != name ||
-                !SameScope(container, s["containerName"]?.GetValue<string>() ?? ""))
+                !IsSameScope(container, s["containerName"]?.GetValue<string>() ?? ""))
             {
                 continue;
             }
@@ -746,13 +746,13 @@ internal sealed class CallTreeWalker(TargetConfig config, TraceGraph graph, Clan
         }
         // 오버로드는 매개변수 목록(소스 텍스트)으로 가른다. clangd 에 파일을 열어 심볼 ID 로 확인하는 방법은 쓰지 않는다:
         // 연 파일의 동적 색인이 헤더 인라인 함수의 호출 기록을 가려 outgoingCalls 가 비는 것을 실측했다.
-        var wanted = FunctionBody.ParameterTypes(ReadLines(declaration.Path), declaration.Line0, declaration.Col);
-        if (wanted is not null)
+        var wantedTypes = FunctionBody.ParameterTypes(ReadLines(declaration.Path), declaration.Line0, declaration.Col);
+        if (wantedTypes is not null)
         {
             var matches = candidates
                 .Where(c => IsInside(c.Path, out _) &&
-                            FunctionBody.ParameterTypes(ReadLines(c.Path), c.Line0, c.Col) is { } p &&
-                            p.SequenceEqual(wanted))
+                            FunctionBody.ParameterTypes(ReadLines(c.Path), c.Line0, c.Col) is { } candidateTypes &&
+                            candidateTypes.SequenceEqual(wantedTypes))
                 .ToList();
             if (matches.Count == 1)
             {
@@ -764,7 +764,7 @@ internal sealed class CallTreeWalker(TargetConfig config, TraceGraph graph, Clan
     }
 
     // 범위 이름 비교. "A::B" 와 "B" 는 같은 것으로 보지만, 빈 범위는 빈 범위끼리만 같다.
-    internal static bool SameScope(string expected, string actual)
+    internal static bool IsSameScope(string expected, string actual)
     {
         if (expected.Length == 0 || actual.Length == 0)
         {
@@ -784,10 +784,10 @@ internal sealed class CallTreeWalker(TargetConfig config, TraceGraph graph, Clan
 
     private string[] ReadLines(string path)
     {
-        if (!fileCache_.TryGetValue(path, out var lines))
+        if (!_fileLines.TryGetValue(path, out var lines))
         {
             lines = File.Exists(path) ? File.ReadAllLines(path) : [];
-            fileCache_[path] = lines;
+            _fileLines[path] = lines;
         }
         return lines;
     }

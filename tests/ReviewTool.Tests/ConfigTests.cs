@@ -12,8 +12,8 @@ public class ConfigTests
     [InlineData("**/*.cpp", "x/y/a.cpp", true)]
     [InlineData("**/*.cpp", "x/y/a.h", false)]
     [InlineData("Src/*.h", "Src/a/b.h", false)]
-    public void Glob(string glob, string path, bool expected) =>
-        Assert.Equal(expected, GlobMatcher.ToRegex(glob).IsMatch(path));
+    public void Glob(string glob, string path, bool isExpectedMatch) =>
+        Assert.Equal(isExpectedMatch, GlobMatcher.ToRegex(glob).IsMatch(path));
 
     [Fact]
     public void 제외가_포함보다_우선() =>
@@ -36,8 +36,8 @@ public class ConfigTests
     [InlineData("", "Zone", false)]
     [InlineData("", "", true)]
     [InlineData("MyZone", "Zone", false)]
-    public void 범위_비교(string expected, string actual, bool same) =>
-        Assert.Equal(same, CallTreeWalker.SameScope(expected, actual));
+    public void 범위_비교(string expected, string actual, bool isSame) =>
+        Assert.Equal(isSame, CallTreeWalker.IsSameScope(expected, actual));
 
     [Fact]
     public void 줄과_열은_LSP_기준()
@@ -81,7 +81,8 @@ public class ConfigTests
                 </Project>
                 """);
 
-            var config = new TargetConfig { Name = "t", Root = root, Cpp = new CppOptions { DetectMsvc = false } };
+            var config =
+                new TargetConfig { Name = "t", Root = root, Cpp = new CppOptions { ShouldDetectMsvc = false } };
             var diagnostics = new List<string>();
             var entries = CompileDatabase.Build(config, _ => true, diagnostics);
 

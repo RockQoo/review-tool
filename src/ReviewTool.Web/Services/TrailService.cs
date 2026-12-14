@@ -11,33 +11,33 @@ namespace ReviewTool.Web.Services;
 // 저장은 탭이 여러 개여도 같은 파일을 쓰므로 잠그고, 읽을 때는 파일에서 새로 읽는다(검토 기록과 같은 방식).
 public sealed class TrailService : IAsyncDisposable
 {
-    private readonly TraceWorkspace workspace_;
-    private readonly ILogger<TrailService> logger_;
-    private readonly object lock_ = new();
-    private readonly Dictionary<string, (string ConfigHash, IDefinitionResolver Resolver)> resolvers_ = [];
+    private readonly TraceWorkspace _workspace;
+    private readonly ILogger<TrailService> _logger;
+    private readonly object _lock = new();
+    private readonly Dictionary<string, (string ConfigHash, IDefinitionResolver Resolver)> _resolvers = [];
 
     public TrailService(TraceWorkspace workspace, ILogger<TrailService> logger)
     {
-        workspace_ = workspace;
-        logger_ = logger;
-        workspace_.Changed += OnWorkspaceChanged;
+        _workspace = workspace;
+        _logger = logger;
+        _workspace.Changed += OnWorkspaceChanged;
     }
 
     private void OnWorkspaceChanged()
     {
-        if (workspace_.RunningTarget is { } running)
+        if (_workspace.RunningTarget is { } running)
         {
             _ = StopAsync(running);
         }
     }
 
-    private WorkPaths Paths(string target) => new(workspace_.DataDirectory, target);
+    private WorkPaths Paths(string target) => new(_workspace.DataDirectory, target);
 
     // ---- 저장 ----
 
     public IReadOnlyList<Trail> List(string target)
     {
-        lock (lock_)
+        lock (_lock)
         {
             return TrailStore.List(Paths(target));
         }
@@ -45,7 +45,7 @@ public sealed class TrailService : IAsyncDisposable
 
     public Trail? Load(string target, string id)
     {
-        lock (lock_)
+        lock (_lock)
         {
             return TrailStore.Load(Paths(target), id);
         }
@@ -53,7 +53,7 @@ public sealed class TrailService : IAsyncDisposable
 
     public void Save(string target, Trail trail)
     {
-        lock (lock_)
+        lock (_lock)
         {
             TrailStore.Save(Paths(target), trail);
         }
@@ -62,7 +62,7 @@ public sealed class TrailService : IAsyncDisposable
     // 다른 탭이 그사이 고친 것을 덮지 않게 파일에서 읽어 고친 뒤 쓴다. 트레일이 없으면 null.
     public Trail? Update(string target, string id, Action<Trail> change)
     {
-        lock (lock_)
+        lock (_lock)
         {
             var trail = TrailStore.Load(Paths(target), id);
             if (trail is null)
@@ -77,7 +77,7 @@ public sealed class TrailService : IAsyncDisposable
 
     public bool Delete(string target, string id)
     {
-        lock (lock_)
+        lock (_lock)
         {
             return TrailStore.Delete(Paths(target), id);
         }
@@ -91,7 +91,7 @@ public sealed class TrailService : IAsyncDisposable
         TargetConfig config;
         try
         {
-            config = workspace_.LoadConfig(target);
+            config = _workspace.LoadConfig(target);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or System.Text.Json.JsonException)
         {
@@ -100,9 +100,9 @@ public sealed class TrailService : IAsyncDisposable
         var hash = config.ContentHash();
         IDefinitionResolver? old = null;
         IDefinitionResolver created;
-        lock (lock_)
+        lock (_lock)
         {
-            if (resolvers_.TryGetValue(target, out var cached))
+            if (_resolvers.TryGetValue(target, out var cached))
             {
                 if (cached.ConfigHash == hash)
                 {
@@ -116,7 +116,7 @@ public sealed class TrailService : IAsyncDisposable
                 "csharp" => new RoslynDefinitionResolver(config),
                 _ => new ClangdDefinitionResolver(config, Paths(target)),
             };
-            resolvers_[target] = (hash, created);
+            _resolvers[target] = (hash, created);
         }
         if (old is not null)
         {
@@ -127,16 +127,16 @@ public sealed class TrailService : IAsyncDisposable
 
     public bool IsReady(string target)
     {
-        lock (lock_)
+        lock (_lock)
         {
-            return resolvers_.TryGetValue(target, out var r) && r.Resolver.Ready;
+            return _resolvers.TryGetValue(target, out var r) && r.Resolver.IsReady;
         }
     }
 
     public async Task<DefinitionResult> ResolveAsync(string target, string relativeFile, Int32 line, Int32 column,
                                                      CancellationToken ct)
     {
-        if (workspace_.RunningTarget == target)
+        if (_workspace.RunningTarget == target)
         {
             return DefinitionResult.Failed("이 대상을 분석하는 중입니다. 끝난 뒤 다시 누르세요.");
         }
@@ -167,9 +167,9 @@ public sealed class TrailService : IAsyncDisposable
     public async Task StopAsync(string target)
     {
         IDefinitionResolver? resolver = null;
-        lock (lock_)
+        lock (_lock)
         {
-            if (resolvers_.Remove(target, out var r))
+            if (_resolvers.Remove(target, out var r))
             {
                 resolver = r.Resolver;
             }
@@ -182,18 +182,18 @@ public sealed class TrailService : IAsyncDisposable
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException)
             {
-                logger_.LogWarning(ex, "정의 찾기 종료 실패 {Target}", target);
+                _logger.LogWarning(ex, "정의 찾기 종료 실패 {Target}", target);
             }
         }
     }
 
     public async ValueTask DisposeAsync()
     {
-        workspace_.Changed -= OnWorkspaceChanged;
+        _workspace.Changed -= OnWorkspaceChanged;
         List<string> targets;
-        lock (lock_)
+        lock (_lock)
         {
-            targets = [.. resolvers_.Keys];
+            targets = [.. _resolvers.Keys];
         }
         foreach (var t in targets)
         {

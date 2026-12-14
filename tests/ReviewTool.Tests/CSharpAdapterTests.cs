@@ -9,26 +9,26 @@ public class CSharpAdapterTests
     private static string Fixture => Path.Combine(AppContext.BaseDirectory, "Fixtures", "csharp");
 
     // main 이 부르는 함수
-    private static readonly string[] MainCalls =
+    private static readonly string[] s_mainCalls =
         ["Game::Server::Config::Load", "Game::Common::Dispatcher::Register",
          "Game::Server::LoginHandler::LoginHandler"];
 
     [Fact]
     public void 폴더를_보고_CSharp_설정을_제안한다()
     {
-        Assert.True(CSharpTargetDetector.LooksLikeCSharp(Fixture));
-        Assert.False(CSharpTargetDetector.LooksLikeCSharp(Path.Combine(AppContext.BaseDirectory, "Fixtures", "multi")));
+        Assert.True(CSharpTargetDetector.IsCSharpFolder(Fixture));
+        Assert.False(CSharpTargetDetector.IsCSharpFolder(Path.Combine(AppContext.BaseDirectory, "Fixtures", "multi")));
 
         var s = CSharpTargetDetector.Suggest(Fixture, "cs-sample");
 
         Assert.Equal("csharp", s.Config.Language);
-        Assert.Equal(["메서드 등록", "시작 함수"], s.Presets.Where(p => p.Enabled).Select(p => p.Preset.Name));
+        Assert.Equal(["메서드 등록", "시작 함수"], s.Presets.Where(p => p.IsEnabled).Select(p => p.Preset.Name));
         Assert.Contains("handler.HandleLogin", s.Presets.First().Samples.Select(x => "handler." + x));
         // Net.cs, Program.cs, LoginHandler.cs (bin/obj 제외)
         Assert.Equal(3, s.SourceCount);
     }
 
-    private static async Task<(TraceGraph Graph, TraceIndex Index, TargetConfig Config)> Analyze()
+    private static async Task<(TraceGraph Graph, TraceIndex Index, TargetConfig Config)> AnalyzeAsync()
     {
         var config = CSharpTargetDetector.Suggest(Fixture, "cs-sample").Config;
         var data = Directory.CreateTempSubdirectory("rt-cs").FullName;
@@ -46,9 +46,9 @@ public class CSharpAdapterTests
     }
 
     [Fact]
-    public async Task 진입점과_호출_트리를_만든다()
+    public async Task 진입점과_호출_트리를_만든다Async()
     {
-        var (g, index, _) = await Analyze();
+        var (g, index, _) = await AnalyzeAsync();
 
         Assert.Equal(["GameServer / LoginHandler: C2SLogin", "GameServer / Program: Main"],
                      g.EntryPoints.Select(e => $"{e.Group}: {e.Label}"));
@@ -77,15 +77,15 @@ public class CSharpAdapterTests
         // main: 설정 → 생성자 → 등록(주소만 넘긴 HandleLogin 은 호출이 아니다)
         var main = g.Nodes[g.EntryPoints[1].NodeId];
         // SqlRepository 의 기본 생성자는 컴파일러가 만든 것이라 뺀다
-        Assert.Equal(MainCalls.Order(),
+        Assert.Equal(s_mainCalls.Order(),
                      index.ChildrenOf(main.Id).Select(e => g.Nodes[e.To].Name)
                          .Where(n => !n.StartsWith("ext", StringComparison.Ordinal)).Order());
     }
 
     [Fact]
-    public async Task 메시지_표시_점검_클래스가_언어와_무관하게_붙는다()
+    public async Task 메시지_표시_점검_클래스가_언어와_무관하게_붙는다Async()
     {
-        var (g, index, config) = await Analyze();
+        var (g, index, config) = await AnalyzeAsync();
         var login = g.EntryPoints[0].NodeId;
 
         Assert.Contains(g.Messages, m => m.Role == MessageRole.Send && m.NodeId == login && m.Key == "S2CLoginResult" &&
@@ -95,7 +95,7 @@ public class CSharpAdapterTests
         // C# lock (x) { } 안의 Send
         var locked = Assert.Single(report.Findings, f => f.Kind == Checks.ForbidInScope);
         Assert.Equal((login, Certainty.High), (locked.NodeId, locked.Certainty));
-        Assert.Equal([16], locked.Evidence.Select(e => e.Site.Line));
+        Assert.Equal([16], locked.EvidenceItems.Select(e => e.Site.Line));
 
         var handler = g.Types.Single(t => t.Name == "Game::Server::LoginHandler");
         Assert.Contains(handler.Members, m => m.Name == "gate_" && m.Kind == "field");
@@ -106,7 +106,7 @@ public class CSharpAdapterTests
     }
 
     [Fact]
-    public async Task 최상위_문만_있는_프로젝트_한_폴더의_여러_csproj_노드_상한()
+    public async Task 최상위_문만_있는_프로젝트_한_폴더의_여러_csproj_노드_상한Async()
     {
         var root = Directory.CreateTempSubdirectory("rt-cs-top").FullName;
         var data = Directory.CreateTempSubdirectory("rt-cs-data").FullName;
@@ -124,7 +124,7 @@ public class CSharpAdapterTests
                 "    static void C() { }\n    static void D() { }\n}\n");
 
             var s = CSharpTargetDetector.Suggest(root, "top");
-            var start = Assert.Single(s.Presets, p => p.Enabled);
+            var start = Assert.Single(s.Presets, p => p.IsEnabled);
             // 최상위 문도 시작 지점
             Assert.Equal("시작 함수", start.Preset.Name);
             Assert.Contains("최상위 문(App/Program.cs)", start.Samples);

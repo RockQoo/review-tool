@@ -31,8 +31,8 @@ public class ImpactTests
         var r = ImpactAnalyzer.Analyze(Sample(), "C");
 
         Assert.Equal(["P1", "P2"], r.Entries.Select(e => e.Entry.Label));
-        Assert.Equal(["E1", "A", "C"], r.Entries[0].Path);
-        Assert.Equal(["E2", "B", "A", "C"], r.Entries[1].Path);
+        Assert.Equal(["E1", "A", "C"], r.Entries[0].PathIds);
+        Assert.Equal(["E2", "B", "A", "C"], r.Entries[1].PathIds);
         // A, E1, B, E2
         Assert.Equal(4, r.CallerCount);
     }
@@ -42,7 +42,7 @@ public class ImpactTests
     {
         var r = ImpactAnalyzer.Analyze(Sample(), "E3");
         var hit = Assert.Single(r.Entries);
-        Assert.Equal(["E3"], hit.Path);
+        Assert.Equal(["E3"], hit.PathIds);
     }
 
     [Fact]

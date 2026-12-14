@@ -16,8 +16,9 @@ public sealed class CSharpTraceAnalyzer : ITraceAnalyzer
 
     public IEnumerable<string> EnumerateInputs(TargetConfig config)
     {
-        var filter = GlobMatcher.Build(config.Include, config.Exclude);
-        foreach (var file in SourceFiles.Enumerate(config.Root, f => IsSource(f) || IsProjectFile(f), config.Exclude))
+        var filter = GlobMatcher.Build(config.IncludePatterns, config.ExcludePatterns);
+        foreach (var file in SourceFiles.Enumerate(config.Root, f => IsSource(f) || IsProjectFile(f),
+                                                   config.ExcludePatterns))
         {
             var rel = Path.GetRelativePath(config.Root, file).Replace('\\', '/');
             if (IsProjectFile(file) || filter(rel))
@@ -58,8 +59,8 @@ public sealed class CSharpTraceAnalyzer : ITraceAnalyzer
         graph.ConfigHash = config.ContentHash();
         graph.FingerprintVersion = CodeFingerprint.Version;
 
-        var filter = GlobMatcher.Build(config.Include, config.Exclude);
-        var files = SourceFiles.Enumerate(config.Root, IsSource, config.Exclude)
+        var filter = GlobMatcher.Build(config.IncludePatterns, config.ExcludePatterns);
+        var files = SourceFiles.Enumerate(config.Root, IsSource, config.ExcludePatterns)
             .Where(f => filter(Path.GetRelativePath(config.Root, f).Replace('\\', '/')))
             .ToList();
         progress?.Report(new AnalysisProgress("prepare", $"분석할 .cs {files.Count}개"));
@@ -72,23 +73,23 @@ public sealed class CSharpTraceAnalyzer : ITraceAnalyzer
         progress?.Report(new AnalysisProgress("index", "Roslyn 으로 해석 중(.csproj 마다 컴파일)"));
         var csprojs =
             SourceFiles.Enumerate(config.Root, f => f.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase),
-                                  config.Exclude).ToList();
+                                  config.ExcludePatterns).ToList();
         var projects = ProjectSet.Build(config.Root, files, csprojs, ct);
         var unresolvedNames = projects.UnresolvedNames(ct);
         graph.Diagnostics.AddRange(projects.Notes);
 
         var walker = new RoslynWalker(config, graph, projects, filter);
-        var found = FindEntryPoints(config, files);
-        progress?.Report(new AnalysisProgress("entry", $"진입점 후보 {found.Count}개"));
+        var candidates = FindEntryPoints(config, files);
+        progress?.Report(new AnalysisProgress("entry", $"진입점 후보 {candidates.Count}개"));
         var projectDirs = csprojs
             .Select(f => Path.GetRelativePath(config.Root, Path.GetDirectoryName(f)!).Replace('\\', '/'))
             .Where(d => d != ".")
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var done = 0;
-        foreach (var candidate in found)
+        foreach (var candidate in candidates)
         {
             ct.ThrowIfCancellationRequested();
-            progress?.Report(new AnalysisProgress("trace", candidate.Method, done++, found.Count));
+            progress?.Report(new AnalysisProgress("trace", candidate.Method, done++, candidates.Count));
             var root = walker.ResolveEntry(candidate);
             if (root is null)
             {
@@ -151,7 +152,9 @@ public sealed class CSharpTraceAnalyzer : ITraceAnalyzer
         progress?.Report(new AnalysisProgress("link", "메시지 보내는 곳·받는 곳 찾는 중"));
         var lines = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
         string[] ReadLines(string path) =>
-            lines.TryGetValue(path, out var l) ? l : lines[path] = File.Exists(path) ? File.ReadAllLines(path) : [];
+            lines.TryGetValue(path, out var cachedLines)
+                ? cachedLines
+                : lines[path] = File.Exists(path) ? File.ReadAllLines(path) : [];
         var messages = MessagePass.Run(config, graph, ReadLines);
         graph.Diagnostics.Add($"메시지(추정): 보내는 곳 {messages.Sends}개, 받는 곳 {messages.Receives}개," +
             $" 같은 프로세스 안 메시지 연결 {messages.Linked}개 (설정 channels 의 정규식 기준)");
@@ -166,7 +169,7 @@ public sealed class CSharpTraceAnalyzer : ITraceAnalyzer
         {
             graph.Diagnostics.Add($"대상 함수를 정하지 못한 호출 {walker.UnresolvedCalls}개 (dynamic·풀지 못한 형식의 메서드)");
         }
-        if (walker.NodeLimitHit)
+        if (walker.HasHitNodeLimit)
         {
             graph.Diagnostics.Add($"노드 수 제한({config.MaxNodes})에 걸려 일부를 펼치지 않았습니다.");
         }
@@ -191,13 +194,13 @@ public sealed class CSharpTraceAnalyzer : ITraceAnalyzer
             {
                 Name = c.Name,
                 Pattern = c.Register,
-                Kind = c.CrossProcess ? EntryKind.Packet : EntryKind.Message,
+                Kind = c.IsCrossProcess ? EntryKind.Packet : EntryKind.Message,
             });
         var rules = config.EntryPoints.Concat(channelRules)
             .Select(rule => (Rule: rule, Regex: new Regex(rule.Pattern, RegexOptions.Multiline),
                              Files: rule.Files.Count > 0 ? GlobMatcher.Build(rule.Files, []) : (_ => true)))
             .ToList();
-        var perRule = rules.Select(_ => new List<EntryCandidate>()).ToList();
+        var candidateLists = rules.Select(_ => new List<EntryCandidate>()).ToList();
         foreach (var file in files)
         {
             var rel = Path.GetRelativePath(config.Root, file).Replace('\\', '/');
@@ -213,24 +216,24 @@ public sealed class CSharpTraceAnalyzer : ITraceAnalyzer
                 foreach (Match m in regex.Matches(text))
                 {
                     var method = m.Groups["method"];
-                    if (!method.Success || InComment(text, m.Index) || InString(text, method.Index))
+                    if (!method.Success || IsInComment(text, m.Index) || IsInString(text, method.Index))
                     {
                         continue;
                     }
                     var line = 1 + text.AsSpan(0, method.Index).Count('\n');
                     var col = method.Index - (text.LastIndexOf('\n', Math.Max(0, method.Index - 1)) + 1);
-                    perRule[r].Add(new EntryCandidate(rule, file, rel, line, col, method.Index, method.Value,
+                    candidateLists[r].Add(new EntryCandidate(rule, file, rel, line, col, method.Index, method.Value,
                         m.Groups["class"].Success ? m.Groups["class"].Value : null,
                         m.Groups["label"].Success ? m.Groups["label"].Value
                             : m.Groups["key"].Success ? m.Groups["key"].Value : null));
                 }
             }
         }
-        return perRule.SelectMany(x => x).ToList();
+        return candidateLists.SelectMany(ruleCandidates => ruleCandidates).ToList();
     }
 
     // 같은 줄에서 앞의 따옴표 수가 홀수면 문자열 안(설명 문자열 속 예시 코드를 진입점으로 잡지 않게). 근사치.
-    private static bool InString(string text, Int32 index)
+    private static bool IsInString(string text, Int32 index)
     {
         var lineStart = text.LastIndexOf('\n', Math.Max(0, index - 1)) + 1;
         var quotes = 0;
@@ -244,7 +247,7 @@ public sealed class CSharpTraceAnalyzer : ITraceAnalyzer
         return quotes % 2 == 1;
     }
 
-    private static bool InComment(string text, Int32 index)
+    private static bool IsInComment(string text, Int32 index)
     {
         var lineStart = text.LastIndexOf('\n', Math.Max(0, index - 1)) + 1;
         var before = text[lineStart..index].TrimStart();

@@ -10,16 +10,16 @@ public static class FlowContext
     public sealed class Options
     {
         // false 면 코드 본문을 빼고 구조(이름·파일:줄)만. 공유용.
-        public bool IncludeCode { get; init; } = true;
+        public bool ShouldIncludeCode { get; init; } = true;
         // 분석 뒤 바뀐 파일(신선도). 있으면 경고로 적는다.
         public IReadOnlyCollection<string>? ChangedFiles { get; init; }
     }
 
-    public static string ToMarkdown(TraceGraph graph, IReadOnlyList<string> path, Options? options = null)
+    public static string ToMarkdown(TraceGraph graph, IReadOnlyList<string> pathIds, Options? options = null)
     {
         options ??= new Options();
         var index = new TraceIndex(graph);
-        var nodes = path.Where(graph.Nodes.ContainsKey).Select(id => graph.Nodes[id]).ToList();
+        var nodes = pathIds.Where(graph.Nodes.ContainsKey).Select(id => graph.Nodes[id]).ToList();
         var sb = new StringBuilder();
         if (nodes.Count == 0)
         {
@@ -45,8 +45,8 @@ public static class FlowContext
         sb.Append("- 경로: ").Append(string.Join(" → ", nodes.Select(n => TraceQueries.ShortName(n.Name))))
             .Append("\n\n");
 
-        var changed = options.ChangedFiles is { Count: > 0 } c
-            ? new HashSet<string>(c, StringComparer.OrdinalIgnoreCase)
+        var changedFiles = options.ChangedFiles is { Count: > 0 } givenFiles
+            ? new HashSet<string>(givenFiles, StringComparer.OrdinalIgnoreCase)
             : null;
         var fence = graph.Language switch { "cpp" => "cpp", "csharp" => "csharp", _ => "" };
         var notes = new List<string>();
@@ -75,7 +75,7 @@ public static class FlowContext
                 }
                 sb.Append('\n');
             }
-            if (changed?.Contains(n.File) == true)
+            if (changedFiles?.Contains(n.File) == true)
             {
                 sb.Append("> 주의: 이 파일은 분석 뒤 바뀌었다. 아래 코드·줄 번호는 분석 당시 것이다.\n");
             }
@@ -85,13 +85,13 @@ public static class FlowContext
                 sb.Append("(분석 범위 밖 함수라 코드 없음)\n\n");
                 continue;
             }
-            if (options.IncludeCode)
+            if (options.ShouldIncludeCode)
             {
-                var next = i + 1 < nodes.Count ? index.CallLines(n.Id, nodes[i + 1].Id).ToHashSet() : null;
+                var nextCallLines = i + 1 < nodes.Count ? index.CallLines(n.Id, nodes[i + 1].Id).ToHashSet() : null;
                 sb.Append("```").Append(fence).Append('\n')
-                  .Append(TraceQueries.NumberedCode(graph, index, n, next))
+                  .Append(TraceQueries.NumberedCode(graph, index, n, nextCallLines))
                   .Append("```\n");
-                if (next is { Count: > 0 })
+                if (nextCallLines is { Count: > 0 })
                 {
                     sb.Append("(`>` 표시 줄이 다음 함수를 부르는 곳)\n");
                 }

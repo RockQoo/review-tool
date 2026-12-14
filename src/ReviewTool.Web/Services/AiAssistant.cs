@@ -13,15 +13,15 @@ public sealed class AiAssistant(ILogger<AiAssistant> logger)
     public sealed record Provider(string Id, string Name, string Executable, IReadOnlyList<string> Args,
                                   Func<string, IEnumerable<AiEvent>> Parse);
 
-    private static readonly TimeSpan Timeout = TimeSpan.FromMinutes(15);
-    private IReadOnlyList<Provider>? providers_;
+    private static readonly TimeSpan s_timeout = TimeSpan.FromMinutes(15);
+    private IReadOnlyList<Provider>? _providers;
 
-    public IReadOnlyList<Provider> Available => providers_ ??= Detect();
+    public IReadOnlyList<Provider> AvailableProviders => _providers ??= Detect();
 
     public async IAsyncEnumerable<AiEvent> AskAsync(string providerId, string prompt, string workingDirectory,
                                                     [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var provider = Available.FirstOrDefault(p => p.Id == providerId);
+        var provider = AvailableProviders.FirstOrDefault(p => p.Id == providerId);
         if (provider is null)
         {
             yield return new AiEvent(AiEventKind.Error, "AI CLI 를 찾지 못했습니다(claude 또는 codex 가 PATH 에 있어야 합니다).");
@@ -46,7 +46,7 @@ public sealed class AiAssistant(ILogger<AiAssistant> logger)
         }
 
         var channel = Channel.CreateUnbounded<AiEvent>();
-        var stderr = new Queue<string>();
+        var stderrLines = new Queue<string>();
         Process? process = null;
         try
         {
@@ -60,11 +60,11 @@ public sealed class AiAssistant(ILogger<AiAssistant> logger)
         }
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(Timeout);
+        timeout.CancelAfter(s_timeout);
         Task? pump = null;
         if (process is not null)
         {
-            pump = PumpAsync(process, prompt, provider, channel.Writer, stderr, timeout.Token);
+            pump = PumpAsync(process, prompt, provider, channel.Writer, stderrLines, timeout.Token);
         }
 
         try
@@ -90,7 +90,7 @@ public sealed class AiAssistant(ILogger<AiAssistant> logger)
 
     private static async Task PumpAsync(Process process, string prompt, Provider provider,
                                         ChannelWriter<AiEvent> writer,
-                                 Queue<string> stderr, CancellationToken ct)
+                                 Queue<string> stderrLines, CancellationToken ct)
     {
         // 취소는 프로세스를 끝내는 것(reg)으로 처리한다. 작업 시작·출력 읽기에 토큰을 넘기면 취소 예외가 나서
         // 아래의 "중단했습니다." 알림과 정리 순서가 깨지므로 일부러 CancellationToken.None 을 넘긴다.
@@ -99,17 +99,17 @@ public sealed class AiAssistant(ILogger<AiAssistant> logger)
         {
             while (await process.StandardError.ReadLineAsync() is { } line)
             {
-                lock (stderr)
+                lock (stderrLines)
                 {
-                    stderr.Enqueue(line);
-                    if (stderr.Count > 20)
+                    stderrLines.Enqueue(line);
+                    if (stderrLines.Count > 20)
                     {
-                        stderr.Dequeue();
+                        stderrLines.Dequeue();
                     }
                 }
             }
         }, CancellationToken.None);
-        var finished = false;
+        var isFinished = false;
         // 입력 쓰기와 출력 읽기를 함께 진행한다. 입력(문맥)이 파이프보다 크고 CLI 가 먼저 출력을 채우면
         // 순서대로 하면 서로 기다리며 멈춘다.
         var inTask = Task.Run(async () =>
@@ -139,7 +139,7 @@ public sealed class AiAssistant(ILogger<AiAssistant> logger)
             {
                 foreach (var ev in provider.Parse(line))
                 {
-                    finished |= ev.Kind is AiEventKind.Done or AiEventKind.Error;
+                    isFinished |= ev.Kind is AiEventKind.Done or AiEventKind.Error;
                     writer.TryWrite(ev);
                 }
             }
@@ -150,12 +150,12 @@ public sealed class AiAssistant(ILogger<AiAssistant> logger)
             {
                 writer.TryWrite(new AiEvent(AiEventKind.Error, "중단했습니다."));
             }
-            else if (!finished)
+            else if (!isFinished)
             {
                 string tail;
-                lock (stderr)
+                lock (stderrLines)
                 {
-                    tail = string.Join("\n", stderr);
+                    tail = string.Join("\n", stderrLines);
                 }
                 writer.TryWrite(process.ExitCode == 0
                     ? new AiEvent(AiEventKind.Done, "")
@@ -188,19 +188,19 @@ public sealed class AiAssistant(ILogger<AiAssistant> logger)
 
     private static List<Provider> Detect()
     {
-        var list = new List<Provider>();
-        var path =
+        var providers = new List<Provider>();
+        var pathDirs =
             (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator).Where(d => d.Length > 0)
                 .ToList();
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        path.Add(Path.Combine(home, ".local", "bin"));
+        pathDirs.Add(Path.Combine(home, ".local", "bin"));
 
-        string? Find(string file) => path.Select(d => Path.Combine(d, file)).FirstOrDefault(File.Exists);
+        string? Find(string file) => pathDirs.Select(d => Path.Combine(d, file)).FirstOrDefault(File.Exists);
 
         var claude = Find(OperatingSystem.IsWindows() ? "claude.exe" : "claude");
         if (claude is not null)
         {
-            list.Add(new Provider("claude", "Claude Code", claude,
+            providers.Add(new Provider("claude", "Claude Code", claude,
             [
                 "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
                 // 읽기 도구만
@@ -222,17 +222,17 @@ public sealed class AiAssistant(ILogger<AiAssistant> logger)
                 : Find(OperatingSystem.IsWindows() ? "node.exe" : "node");
             if (OperatingSystem.IsWindows() && File.Exists(script) && node is not null)
             {
-                list.Add(new Provider("codex", "Codex", node,
+                providers.Add(new Provider("codex", "Codex", node,
                     [script, "exec", "--json", "--sandbox", "read-only", "--skip-git-repo-check", "-"],
                     AiStreamParser.ParseCodex));
             }
             else if (!OperatingSystem.IsWindows())
             {
-                list.Add(new Provider("codex", "Codex", codexCmd,
+                providers.Add(new Provider("codex", "Codex", codexCmd,
                     ["exec", "--json", "--sandbox", "read-only", "--skip-git-repo-check", "-"],
                     AiStreamParser.ParseCodex));
             }
         }
-        return list;
+        return providers;
     }
 }

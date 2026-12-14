@@ -18,10 +18,10 @@ public sealed record AnalysisProgress(string Stage, string Message, Int32 Done =
 public sealed class WorkPaths
 {
     // create: false 면 폴더를 만들지 않는다(저장된 결과를 읽기만 하는 곳, 예: MCP).
-    public WorkPaths(string dataRoot, string targetName, bool create = true)
+    public WorkPaths(string dataRoot, string targetName, bool shouldCreate = true)
     {
         Directory = Path.Combine(dataRoot, targetName);
-        if (create)
+        if (shouldCreate)
         {
             System.IO.Directory.CreateDirectory(Directory);
         }

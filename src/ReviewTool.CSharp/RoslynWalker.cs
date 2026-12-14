@@ -12,22 +12,22 @@ namespace ReviewTool.CSharp;
 internal sealed class RoslynWalker(TargetConfig config, TraceGraph graph, ProjectSet projects,
                                    Func<string, bool> filter)
 {
-    private readonly Regex[] hide_ = config.HideCallees.Select(p => new Regex(p)).ToArray();
-    private readonly Dictionary<string, IMethodSymbol> symbols_ = [];
-    private readonly Dictionary<(string From, string To), TraceEdge> edges_ = [];
-    private List<INamedTypeSymbol>? sourceTypes_;
+    private readonly Regex[] _hidePatterns = config.HideCallees.Select(p => new Regex(p)).ToArray();
+    private readonly Dictionary<string, IMethodSymbol> _symbols = [];
+    private readonly Dictionary<(string From, string To), TraceEdge> _edges = [];
+    private List<INamedTypeSymbol>? _sourceTypes;
     // 구현 후보로 찾은 형식(호출 트리에 직접 안 나와도 클래스 다이어그램에 넣는다)
-    private readonly HashSet<INamedTypeSymbol> implTypes_ = new(SymbolEqualityComparer.Default);
+    private readonly HashSet<INamedTypeSymbol> _implTypes = new(SymbolEqualityComparer.Default);
 
-    public bool NodeLimitHit { get; private set; }
+    public bool HasHitNodeLimit { get; private set; }
     public Int32 UnresolvedCalls { get; private set; }
 
     private SemanticModel Model(SyntaxTree tree) => projects.Model(tree);
 
     private string Relative(string path) => Path.GetRelativePath(config.Root, path).Replace('\\', '/');
 
-    private bool InScope(SyntaxTree tree) =>
-        projects.Owns(tree) && filter(Relative(tree.FilePath));
+    private bool IsInScope(SyntaxTree tree) =>
+        projects.ContainsTree(tree) && filter(Relative(tree.FilePath));
 
     // ---- 진입점 ----
 
@@ -47,15 +47,15 @@ internal sealed class RoslynWalker(TargetConfig config, TraceGraph graph, Projec
         BaseMethodDeclarationSyntax? decl = null;
         if (tree is not null)
         {
-            var local = Methods(tree).ToList();
-            decl = local.FirstOrDefault(m => m.FullSpan.Contains(candidate.Index)) ??
-                   local.OrderBy(m => Math.Abs(m.SpanStart - candidate.Index)).FirstOrDefault();
+            var fileMethods = Methods(tree).ToList();
+            decl = fileMethods.FirstOrDefault(m => m.FullSpan.Contains(candidate.Index)) ??
+                   fileMethods.OrderBy(m => Math.Abs(m.SpanStart - candidate.Index)).FirstOrDefault();
         }
         // 2) 다른 파일(등록하는 줄만 이 파일에 있을 때): 이름(과 클래스)이 하나로 정해지면
         if (decl is null)
         {
-            var all = projects.Trees.Where(InScope).SelectMany(Methods).ToList();
-            decl = all.Count == 1 ? all[0] : null;
+            var allMethods = projects.Trees.Where(IsInScope).SelectMany(Methods).ToList();
+            decl = allMethods.Count == 1 ? allMethods[0] : null;
         }
         if (decl is null || Model(decl.SyntaxTree).GetDeclaredSymbol(decl) is not IMethodSymbol symbol)
         {
@@ -77,20 +77,21 @@ internal sealed class RoslynWalker(TargetConfig config, TraceGraph graph, Projec
 
     public void Walk(string rootId, CancellationToken ct)
     {
-        var depth = new Dictionary<string, Int32> { [rootId] = 0 };
-        var queue = new Queue<string>();
-        queue.Enqueue(rootId);
-        var expanded = new HashSet<string>();
-        while (queue.Count > 0)
+        var depths = new Dictionary<string, Int32> { [rootId] = 0 };
+        var pendingIds = new Queue<string>();
+        pendingIds.Enqueue(rootId);
+        var expandedIds = new HashSet<string>();
+        while (pendingIds.Count > 0)
         {
             ct.ThrowIfCancellationRequested();
-            var id = queue.Dequeue();
+            var id = pendingIds.Dequeue();
             var node = graph.Nodes[id];
-            if (node.Stop is StopReason.External or StopReason.Hidden or StopReason.NoDefinition || !expanded.Add(id))
+            if (node.Stop is StopReason.External or StopReason.Hidden or StopReason.NoDefinition ||
+                !expandedIds.Add(id))
             {
                 continue;
             }
-            if (depth[id] >= config.MaxDepth)
+            if (depths[id] >= config.MaxDepth)
             {
                 node.Stop = StopReason.DepthLimit;
                 continue;
@@ -100,20 +101,20 @@ internal sealed class RoslynWalker(TargetConfig config, TraceGraph graph, Projec
                 // 다른 진입점에서 더 얕게 닿았다
                 node.Stop = null;
             }
-            var (callees, limited) = Calls(id);
-            if (limited)
+            var (callees, isLimited) = Calls(id);
+            if (isLimited)
             {
                 // 새 노드를 더 만들 수 없어 일부 호출을 잇지 못했다
                 node.Stop = StopReason.NodeLimit;
-                NodeLimitHit = true;
+                HasHitNodeLimit = true;
             }
             foreach (var callee in callees)
             {
-                if (depth.TryAdd(callee, depth[id] + 1) || depth[callee] > depth[id] + 1)
+                if (depths.TryAdd(callee, depths[id] + 1) || depths[callee] > depths[id] + 1)
                 {
-                    depth[callee] = depth[id] + 1;
-                    expanded.Remove(callee);
-                    queue.Enqueue(callee);
+                    depths[callee] = depths[id] + 1;
+                    expandedIds.Remove(callee);
+                    pendingIds.Enqueue(callee);
                 }
             }
         }
@@ -124,18 +125,18 @@ internal sealed class RoslynWalker(TargetConfig config, TraceGraph graph, Projec
     // limited: 노드 수 상한 때문에 새 노드를 만들지 못한 호출이 있다.
     private (List<string> Callees, bool Limited) Calls(string fromId)
     {
-        if (!symbols_.TryGetValue(fromId, out var from) || Declaration(from) is not { } decl)
+        if (!_symbols.TryGetValue(fromId, out var from) || Declaration(from) is not { } decl)
         {
             return ([], false);
         }
         var model = Model(decl.SyntaxTree);
-        var result = new List<string>();
-        var limited = false;
+        var calleeIds = new List<string>();
+        var isLimited = false;
         // 최상위 문 진입점은 파일 전체가 아니라 최상위 문만(같은 파일의 클래스 안 호출은 그 메서드 것)
-        var body = decl is CompilationUnitSyntax unit
+        var bodyNodes = decl is CompilationUnitSyntax unit
             ? unit.Members.OfType<GlobalStatementSyntax>().SelectMany(g => g.DescendantNodes())
             : decl.DescendantNodes();
-        foreach (var expr in body.Where(n => n is InvocationExpressionSyntax or BaseObjectCreationExpressionSyntax
+        foreach (var expr in bodyNodes.Where(n => n is InvocationExpressionSyntax or BaseObjectCreationExpressionSyntax
                                                                    or ConstructorInitializerSyntax))
         {
             var info = model.GetSymbolInfo(expr);
@@ -152,20 +153,20 @@ internal sealed class RoslynWalker(TargetConfig config, TraceGraph graph, Projec
             if (!graph.Nodes.ContainsKey(IdOf(target)) && graph.Nodes.Count >= config.MaxNodes)
             {
                 // 상한은 노드를 만들기 "전"에 본다
-                limited = true;
+                isLimited = true;
                 continue;
             }
             var toId = EnsureNode(target);
-            if (!result.Contains(toId))
+            if (!calleeIds.Contains(toId))
             {
-                result.Add(toId);
+                calleeIds.Add(toId);
             }
             var pos = (NameToken(expr).GetLocation() ?? expr.GetLocation()).GetLineSpan().StartLinePosition;
             var key = (fromId, toId);
-            if (!edges_.TryGetValue(key, out var edge))
+            if (!_edges.TryGetValue(key, out var edge))
             {
                 edge = new TraceEdge { From = fromId, To = toId };
-                edges_[key] = edge;
+                _edges[key] = edge;
                 graph.Edges.Add(edge);
             }
             var site = new SourceRef
@@ -179,7 +180,7 @@ internal sealed class RoslynWalker(TargetConfig config, TraceGraph graph, Projec
                 edge.CallSites.Add(site);
             }
         }
-        return (result, limited);
+        return (calleeIds, isLimited);
     }
 
     // 호출 위치 = 부르는 메서드 이름이 있는 곳(C++ 쪽 색인과 같은 기준)
@@ -205,20 +206,20 @@ internal sealed class RoslynWalker(TargetConfig config, TraceGraph graph, Projec
     {
         var symbol = (raw.ReducedFrom ?? raw).OriginalDefinition;
         var decl = Declaration(symbol);
-        var inside = decl is not null && InScope(decl.SyntaxTree);
+        var isInside = decl is not null && IsInScope(decl.SyntaxTree);
         var name = QualifiedName(symbol);
         // 프로젝트마다 같은 이름이 있을 수 있어(최상위 문의 Program.<Main>$ 등) 어셈블리(프로젝트) 이름을 붙인다
-        var id = inside
+        var id = isInside
             ? (symbol.GetDocumentationCommentId() ?? symbol.ToDisplayString()) + "@" + symbol.ContainingAssembly?.Name
             : "ext:" + name;
-        return (symbol, decl, inside, name, id);
+        return (symbol, decl, isInside, name, id);
     }
 
     private string IdOf(IMethodSymbol raw) => Identify(raw).Id;
 
     private string EnsureNode(IMethodSymbol raw)
     {
-        var (symbol, decl, inside, name, id) = Identify(raw);
+        var (symbol, decl, isInside, name, id) = Identify(raw);
         if (graph.Nodes.ContainsKey(id))
         {
             return id;
@@ -228,18 +229,18 @@ internal sealed class RoslynWalker(TargetConfig config, TraceGraph graph, Projec
             Id = id,
             Name = name,
             Detail = symbol.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
-            Kind = !inside ? NodeKind.External
+            Kind = !isInside ? NodeKind.External
                 : symbol.MethodKind is MethodKind.Constructor or MethodKind.StaticConstructor ? NodeKind.Constructor
                 : symbol.MethodKind == MethodKind.LocalFunction ? NodeKind.Function
                 : NodeKind.Method,
         };
         graph.Nodes[id] = node;
-        if (!inside)
+        if (!isInside)
         {
             node.Stop = StopReason.External;
             return id;
         }
-        symbols_[id] = symbol;
+        _symbols[id] = symbol;
         var globals = decl is CompilationUnitSyntax cu ? cu.Members.OfType<GlobalStatementSyntax>().ToList() : [];
         var span = decl!.SyntaxTree.GetLineSpan(globals.Count > 0
             ? Microsoft.CodeAnalysis.Text.TextSpan.FromBounds(globals[0].SpanStart, globals[^1].Span.End)
@@ -248,12 +249,12 @@ internal sealed class RoslynWalker(TargetConfig config, TraceGraph graph, Projec
         node.StartLine = span.StartLinePosition.Line + 1;
         node.EndLine = span.EndLinePosition.Line + 1;
         var lines = decl.SyntaxTree.GetText().Lines;
-        var all =
+        var nodeLines =
             Enumerable.Range(span.StartLinePosition.Line, node.EndLine - node.StartLine + 1)
                 .Select(i => lines[i].ToString()).ToList();
-        node.Code = string.Join('\n', all.Take(config.MaxCodeLines));
-        node.CodeTruncated = all.Count > config.MaxCodeLines;
-        var full = string.Join('\n', all);
+        node.Code = string.Join('\n', nodeLines.Take(config.MaxCodeLines));
+        node.IsCodeTruncated = nodeLines.Count > config.MaxCodeLines;
+        var full = string.Join('\n', nodeLines);
         node.Signature = CodeFingerprint.Signature(full);
         node.BodyHash = CodeFingerprint.Body(full);
         var hasBody = decl is BaseMethodDeclarationSyntax b ? b.Body is not null || b.ExpressionBody is not null : true;
@@ -263,7 +264,7 @@ internal sealed class RoslynWalker(TargetConfig config, TraceGraph graph, Projec
             node.Stop = StopReason.NoDefinition;
             node.Implementations = Implementations(symbol);
         }
-        else if (hide_.Any(r => r.IsMatch(name)))
+        else if (_hidePatterns.Any(r => r.IsMatch(name)))
         {
             node.Stop = StopReason.Hidden;
         }
@@ -272,23 +273,23 @@ internal sealed class RoslynWalker(TargetConfig config, TraceGraph graph, Projec
 
     private List<ImplementationRef> Implementations(IMethodSymbol member)
     {
-        sourceTypes_ ??= projects.Trees.Where(InScope)
+        _sourceTypes ??= projects.Trees.Where(IsInScope)
             .SelectMany(t => t.GetRoot().DescendantNodes().OfType<TypeDeclarationSyntax>()
                 .Select(d => Model(t).GetDeclaredSymbol(d)).OfType<INamedTypeSymbol>())
             .Distinct(SymbolEqualityComparer.Default).Cast<INamedTypeSymbol>().ToList();
-        var found = new List<ImplementationRef>();
-        foreach (var type in sourceTypes_.Where(t => t.TypeKind == TypeKind.Class || t.TypeKind == TypeKind.Struct))
+        var implementations = new List<ImplementationRef>();
+        foreach (var type in _sourceTypes.Where(t => t.TypeKind == TypeKind.Class || t.TypeKind == TypeKind.Struct))
         {
             var impl = member.ContainingType.TypeKind == TypeKind.Interface
                 ? type.FindImplementationForInterfaceMember(member)
-                : type.GetMembers(member.Name).OfType<IMethodSymbol>().FirstOrDefault(m => Overrides(m, member));
+                : type.GetMembers(member.Name).OfType<IMethodSymbol>().FirstOrDefault(m => IsOverrideOf(m, member));
             if (impl is IMethodSymbol m &&
                 !SymbolEqualityComparer.Default.Equals(m.ContainingType, member.ContainingType) &&
-                m.Locations.FirstOrDefault(l => l.IsInSource) is { } loc && InScope(loc.SourceTree!))
+                m.Locations.FirstOrDefault(l => l.IsInSource) is { } loc && IsInScope(loc.SourceTree!))
             {
                 var line = loc.GetLineSpan();
-                implTypes_.Add(m.ContainingType);
-                found.Add(new ImplementationRef
+                _implTypes.Add(m.ContainingType);
+                implementations.Add(new ImplementationRef
                 {
                     Name = QualifiedName(m),
                     File = Relative(line.Path),
@@ -296,10 +297,10 @@ internal sealed class RoslynWalker(TargetConfig config, TraceGraph graph, Projec
                 });
             }
         }
-        return found.DistinctBy(f => (f.File, f.Line)).ToList();
+        return implementations.DistinctBy(f => (f.File, f.Line)).ToList();
     }
 
-    private static bool Overrides(IMethodSymbol method, IMethodSymbol baseMethod)
+    private static bool IsOverrideOf(IMethodSymbol method, IMethodSymbol baseMethod)
     {
         for (var m = method.OverriddenMethod; m is not null; m = m.OverriddenMethod)
         {
@@ -348,13 +349,13 @@ internal sealed class RoslynWalker(TargetConfig config, TraceGraph graph, Projec
 
     public List<TypeInfo> CollectTypes()
     {
-        var types = symbols_.Values.Select(s => s.ContainingType).Concat(implTypes_).OfType<INamedTypeSymbol>()
+        var types = _symbols.Values.Select(s => s.ContainingType).Concat(_implTypes).OfType<INamedTypeSymbol>()
             .Distinct(SymbolEqualityComparer.Default).Cast<INamedTypeSymbol>().ToList();
-        var result = new List<TypeInfo>();
+        var typeInfos = new List<TypeInfo>();
         foreach (var t in types.Take(400))
         {
             var loc = t.Locations.FirstOrDefault(l => l.IsInSource);
-            if (loc?.SourceTree is null || !InScope(loc.SourceTree))
+            if (loc?.SourceTree is null || !IsInScope(loc.SourceTree))
             {
                 continue;
             }
@@ -364,7 +365,7 @@ internal sealed class RoslynWalker(TargetConfig config, TraceGraph graph, Projec
                 bases.Add(b.Name);
             }
             bases.AddRange(t.Interfaces.Select(i => i.Name));
-            result.Add(new TypeInfo
+            typeInfos.Add(new TypeInfo
             {
                 Name = TypePath(t),
                 Kind = t.IsRecord ? "record"
@@ -377,7 +378,7 @@ internal sealed class RoslynWalker(TargetConfig config, TraceGraph graph, Projec
                               .Take(80).ToList(),
             });
         }
-        return result;
+        return typeInfos;
     }
 
     private static TypeMember? Member(ISymbol m) => m switch

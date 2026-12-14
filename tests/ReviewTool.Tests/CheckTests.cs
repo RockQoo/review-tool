@@ -86,7 +86,7 @@ public class CheckTests
         {
             Name = r.Name,
             Kind = r.Kind,
-            Enabled = true,
+            IsEnabled = true,
             ScopeOpen = r.ScopeOpen,
             ScopeClose = r.ScopeClose,
             Forbid = r.Forbid,
@@ -97,8 +97,8 @@ public class CheckTests
             First = r.First,
             Then = r.Then,
             Unless = r.Unless,
-            From = [.. r.From],
-            To = [.. r.To],
+            FromPatterns = [.. r.FromPatterns],
+            ToPatterns = [.. r.ToPatterns],
         }
         : throw new InvalidOperationException();
 
@@ -129,8 +129,8 @@ public class CheckTests
         var f = Assert.Single(report.Findings);
         Assert.Equal(Certainty.High, f.Certainty);
         Assert.Equal(15, f.Site.Line);
-        Assert.Equal([16], f.Evidence.Select(e => e.Site.Line));
-        Assert.Equal(["F", "S"], f.Path);
+        Assert.Equal([16], f.EvidenceItems.Select(e => e.Site.Line));
+        Assert.Equal(["F", "S"], f.PathIds);
         Assert.Equal(RuleState.Ran, report.Runs[0].State);
     }
 
@@ -155,9 +155,9 @@ public class CheckTests
         var f = Assert.Single(g.Run(Rule(Checks.ForbidInScope)).Findings);
 
         Assert.Equal(Certainty.Medium, f.Certainty);
-        Assert.Contains("1단계 아래", f.Evidence.Single().Note);
+        Assert.Contains("1단계 아래", f.EvidenceItems.Single().Note);
         // 진입점이 없으면 그 함수부터
-        Assert.Equal(["F", "M", "Q"], f.Path);
+        Assert.Equal(["F", "M", "Q"], f.PathIds);
     }
 
     [Fact]
@@ -179,7 +179,7 @@ public class CheckTests
             .Call("F", "S", 3).Call("F", "S", 5);
 
         var f = Assert.Single(g.Run(rule).Findings);
-        Assert.Equal([3], f.Evidence.Select(e => e.Site.Line));
+        Assert.Equal([3], f.EvidenceItems.Select(e => e.Site.Line));
     }
 
     [Fact]
@@ -198,9 +198,9 @@ public class CheckTests
         var f = Assert.Single(report.Findings);
         Assert.Equal("M", f.NodeId);
         Assert.Equal(Certainty.High, f.Certainty);
-        Assert.Equal(["A", "M"], f.Path);
+        Assert.Equal(["A", "M"], f.PathIds);
         Assert.Equal(("S/Shop.cpp", 3), (f.Site.File, f.Site.Line));
-        Assert.Single(f.Evidence);
+        Assert.Single(f.EvidenceItems);
     }
 
     [Fact]
@@ -254,7 +254,7 @@ public class CheckTests
         var f = Assert.Single(report.Findings);
         Assert.Equal("C2SBuy: Wallet::Spend 뒤 Shop::Grant", f.Title);
         Assert.Equal(Certainty.Medium, f.Certainty);
-        Assert.Equal([3, 4], f.Evidence.Select(e => e.Site.Line));
+        Assert.Equal([3, 4], f.EvidenceItems.Select(e => e.Site.Line));
         Assert.Contains("넘긴 흐름 1개", report.Runs[0].Note);
     }
 
@@ -285,7 +285,7 @@ public class CheckTests
 
         var call = Assert.Single(report.Findings, f => f.NodeId == "A");
         Assert.Equal(Certainty.High, call.Certainty);
-        Assert.Equal([3], call.Evidence.Select(e => e.Site.Line));
+        Assert.Equal([3], call.EvidenceItems.Select(e => e.Site.Line));
         var includes = report.Findings.Where(f => f.NodeId == "").Select(f => (f.Site.File, f.Site.Line)).ToList();
         // pch.h 는 가까운 Common 쪽
         Assert.Equal([("Server/Common/Log.cpp", 1), ("Server/Common/Util.cpp", 2)], includes);
@@ -296,7 +296,7 @@ public class CheckTests
     {
         var g = new G().Node("A", "X::Y", "a.cpp", 1, "void Y() {}");
         var off = Rule(Checks.Order);
-        off.Enabled = false;
+        off.IsEnabled = false;
         var bad = Rule(Checks.ForbidInScope);
         bad.ScopeOpen = "(";
         var unknown = new CheckRule { Name = "?", Kind = "nope" };
@@ -315,7 +315,7 @@ public class CheckTests
     public void 기본_규칙은_락_I_O만_켜져_있다()
     {
         var defaults = CheckRule.Defaults();
-        Assert.Equal([Checks.ForbidInScope], defaults.Where(r => r.Enabled).Select(r => r.Kind));
+        Assert.Equal([Checks.ForbidInScope], defaults.Where(r => r.IsEnabled).Select(r => r.Kind));
         Assert.Equal(4, defaults.Select(r => r.Kind).Distinct().Count());
     }
 
@@ -324,7 +324,7 @@ public class CheckTests
     {
         var config = new TargetConfig { Name = "t", Root = "C:/x" };
         var before = config.ContentHash();
-        config.Checks[0].Enabled = false;
+        config.Checks[0].IsEnabled = false;
         config.Checks.Add(new CheckRule { Name = "새 규칙" });
         Assert.Equal(before, config.ContentHash());
         config.MaxDepth++;
@@ -334,9 +334,10 @@ public class CheckTests
     [Fact]
     public void 주석과_문자열_안은_비우고_위치는_그대로다()
     {
-        var clean = CodeText.Clean(["a(\"lock()\"); // b.lock()", "/* x.lock() */ c.lock(); '}'", "/* a", "b */ d"]);
+        var cleanLines =
+            CodeText.Clean(["a(\"lock()\"); // b.lock()", "/* x.lock() */ c.lock(); '}'", "/* a", "b */ d"]);
         Assert.Equal(["a(\"      \");" + new string(' ', 12), new string(' ', 14) + " c.lock(); ' '", "    ", "     d"],
-                     clean);
+                     cleanLines);
     }
 
     [Fact]
@@ -352,7 +353,7 @@ public class CheckTests
 
         var f = Assert.Single(g.Run(Rule(Checks.ForbidInScope)).Findings);
 
-        Assert.Equal([line.IndexOf("Send(b)", StringComparison.Ordinal)], f.Evidence.Select(e => e.Site.Column));
+        Assert.Equal([line.IndexOf("Send(b)", StringComparison.Ordinal)], f.EvidenceItems.Select(e => e.Site.Column));
     }
 
     [Fact]
@@ -368,7 +369,7 @@ public class CheckTests
 
         var f = Assert.Single(g.Run(Rule(Checks.Order)).Findings);
 
-        Assert.Equal([4, 5], f.Evidence.Select(e => e.Site.Line));
+        Assert.Equal([4, 5], f.EvidenceItems.Select(e => e.Site.Line));
         Assert.Equal(["A"], f.Entries);
     }
 
@@ -384,7 +385,7 @@ public class CheckTests
 
         var f = Assert.Single(g.Run(Rule(Checks.Dependency), Read).Findings);
 
-        Assert.Equal([4], f.Evidence.Select(e => e.Site.Line));
+        Assert.Equal([4], f.EvidenceItems.Select(e => e.Site.Line));
     }
 
     [Fact]
@@ -405,7 +406,7 @@ public class CheckTests
         var f = Assert.Single(report.Findings);
         Assert.Equal(["E1", "E2"], f.Entries.Order());
         // 대표 경로는 가까운 진입점
-        Assert.Equal(["E1", "F", "S"], f.Path);
+        Assert.Equal(["E1", "F", "S"], f.PathIds);
         Assert.Equal(["E2", "M", "F"], Checks.PathFrom(g.Graph, new TraceIndex(g.Graph), "E2", "F"));
     }
 
@@ -416,7 +417,7 @@ public class CheckTests
     // C++: RAII 는 둘러싼 블록 끝까지, m.lock(); 은 unlock 까지(다음 줄의 if 블록에 속지 않는다)
     [InlineData("    std::scoped_lock l{m};\n    Send();\n    if (x) { Send(); }", new[] { 4, 5 })]
     [InlineData("    m.lock();\n    if (x) { Send(); }\n    Send();\n    m.unlock();\n    Send();", new[] { 4, 5 })]
-    public void 잠금_범위는_모양에_따라_다르다(string body, Int32[] inside)
+    public void 잠금_범위는_모양에_따라_다르다(string body, Int32[] insideLines)
     {
         var code = "void F()\n{\n" + body + "\n}";
         var g = new G()
@@ -434,6 +435,6 @@ public class CheckTests
 
         var f = Assert.Single(g.Run(Rule(Checks.ForbidInScope)).Findings);
 
-        Assert.Equal(inside, f.Evidence.Select(e => e.Site.Line).Order());
+        Assert.Equal(insideLines, f.EvidenceItems.Select(e => e.Site.Line).Order());
     }
 }

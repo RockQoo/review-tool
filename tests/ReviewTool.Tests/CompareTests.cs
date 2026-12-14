@@ -55,7 +55,7 @@ public class CompareTests
 
         var r = SnapshotComparer.Compare(before, after);
 
-        var changed = Assert.Single(r.BodyChanged);
+        var changed = Assert.Single(r.BodyChangedFunctions);
         Assert.Equal("b.cpp", changed.File);
     }
 
@@ -73,10 +73,10 @@ public class CompareTests
 
         var r = SnapshotComparer.Compare(before, after);
 
-        Assert.Single(r.CallsAdded);
-        Assert.Single(r.CallsRemoved);
+        Assert.Single(r.AddedCalls);
+        Assert.Single(r.RemovedCalls);
         // 이름이 겹치면 시그니처를 붙여 보여 준다
-        Assert.Contains("const char* s", r.CallsAdded[0].To);
+        Assert.Contains("const char* s", r.AddedCalls[0].To);
     }
 
     [Fact]
@@ -92,10 +92,10 @@ public class CompareTests
             SnapshotStore.KeepPrevious(paths);
             var saved = SnapshotStore.SaveBaseline(paths, g);
 
-            var list = SnapshotStore.List(paths);
+            var snapshots = SnapshotStore.List(paths);
 
-            Assert.Equal([SnapshotStore.PreviousId, saved.Id], list.Select(s => s.Id));
-            Assert.All(list, s => Assert.Equal(g.AnalyzedAt, s.AnalyzedAt));
+            Assert.Equal([SnapshotStore.PreviousId, saved.Id], snapshots.Select(s => s.Id));
+            Assert.All(snapshots, s => Assert.Equal(g.AnalyzedAt, s.AnalyzedAt));
             Assert.NotNull(SnapshotStore.Load(paths, saved.Id));
             Assert.Null(SnapshotStore.Load(paths, "../t/trace"));
         }
@@ -157,14 +157,14 @@ public class CompareTests
         var r = SnapshotComparer.Compare(before, after);
 
         Assert.Empty(r.ConditionWarnings);
-        Assert.Equal(["H"], r.BodyChanged.Select(f => f.Name));
-        Assert.Equal(["B"], r.SignatureChanged.Select(p => p.After.Name));
-        Assert.Equal(["C", "New"], r.FunctionsAdded.Select(f => f.Name));
-        Assert.Equal(["Old"], r.FunctionsRemoved.Select(f => f.Name));
+        Assert.Equal(["H"], r.BodyChangedFunctions.Select(f => f.Name));
+        Assert.Equal(["B"], r.SignatureChangedFunctions.Select(p => p.After.Name));
+        Assert.Equal(["C", "New"], r.AddedFunctions.Select(f => f.Name));
+        Assert.Equal(["Old"], r.RemovedFunctions.Select(f => f.Name));
         Assert.Equal([("Old", "New")], r.RenameCandidates.Select(p => (p.Before.Name, p.After.Name)));
-        Assert.Equal([("H", "C")], r.CallsAdded);
-        Assert.Empty(r.CallsRemoved);
-        Assert.Empty(r.EntriesAdded);
+        Assert.Equal([("H", "C")], r.AddedCalls);
+        Assert.Empty(r.RemovedCalls);
+        Assert.Empty(r.AddedEntries);
         Assert.True(r.HasChanges);
     }
 
@@ -182,13 +182,13 @@ public class CompareTests
         var old = Graph(Fn("A", "void A() { x = 1; }"));
         old.FingerprintVersion = 1;
         var r = SnapshotComparer.Compare(old, Graph(Fn("A", "void A() { x = 2; }")));
-        Assert.Empty(r.BodyChanged);
+        Assert.Empty(r.BodyChangedFunctions);
         Assert.Single(r.ConditionWarnings);
     }
 
     // 실제 clangd 로: 예제를 분석 → 코드 수정 → 재분석 → 비교
     [Fact]
-    public async Task 실제_수정_전후를_비교한다()
+    public async Task 실제_수정_전후를_비교한다Async()
     {
         string clangd;
         try
@@ -219,7 +219,7 @@ public class CompareTests
                     CompileFrom = "flags",
                     Standard = "c++20",
                     ExtraIncludeDirs = ["Src"],
-                    DetectMsvc = false,
+                    ShouldDetectMsvc = false,
                     IndexTimeoutSeconds = 120,
                 },
             };
@@ -236,10 +236,10 @@ public class CompareTests
             var after = await new CppTraceAnalyzer().AnalyzeAsync(config, paths, null, CancellationToken.None);
             var r = SnapshotComparer.Compare(before, after);
 
-            Assert.Contains(r.BodyChanged, f => f.Name == "World::Move");
-            Assert.Contains(("World::Move", "World::Broadcast"), r.CallsRemoved);
+            Assert.Contains(r.BodyChangedFunctions, f => f.Name == "World::Move");
+            Assert.Contains(("World::Move", "World::Broadcast"), r.RemovedCalls);
             // 이제 진입점에서 닿지 않음
-            Assert.Contains(r.FunctionsRemoved, f => f.Name == "World::Broadcast");
+            Assert.Contains(r.RemovedFunctions, f => f.Name == "World::Broadcast");
         }
         finally
         {

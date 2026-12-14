@@ -10,7 +10,7 @@ public sealed class McpServer(McpTools tools, TextReader input, TextWriter outpu
     public const string DefaultProtocolVersion = "2025-06-18";
 
     // 한글을 XXXX 로 바꾸지 않는다(크기·가독성). 줄바꿈은 그대로 이스케이프되어 한 줄 한 메시지가 유지된다.
-    private static readonly JsonSerializerOptions Json =
+    private static readonly JsonSerializerOptions s_json =
         new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     public async Task RunAsync(CancellationToken cancellationToken)
@@ -24,7 +24,7 @@ public sealed class McpServer(McpTools tools, TextReader input, TextWriter outpu
             var reply = Handle(line);
             if (reply is not null)
             {
-                await output.WriteLineAsync(reply.ToJsonString(Json));
+                await output.WriteLineAsync(reply.ToJsonString(s_json));
                 await output.FlushAsync(cancellationToken);
             }
         }
@@ -87,9 +87,9 @@ public sealed class McpServer(McpTools tools, TextReader input, TextWriter outpu
         }
     }
 
-    private static JsonObject Initialize(JsonObject? p)
+    private static JsonObject Initialize(JsonObject? parameters)
     {
-        var requested = p?["protocolVersion"] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+        var requested = parameters?["protocolVersion"] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
         return new JsonObject
         {
             ["protocolVersion"] = string.IsNullOrEmpty(requested) ? DefaultProtocolVersion : requested,
@@ -104,12 +104,12 @@ public sealed class McpServer(McpTools tools, TextReader input, TextWriter outpu
         };
     }
 
-    private JsonObject Call(JsonObject? p)
+    private JsonObject Call(JsonObject? parameters)
     {
-        var name = p?["name"] is JsonValue v && v.TryGetValue<string>(out var s)
+        var name = parameters?["name"] is JsonValue v && v.TryGetValue<string>(out var s)
             ? s
             : throw new ArgumentException("name 이 없습니다");
-        var args = p?["arguments"] as JsonObject ?? new JsonObject();
+        var args = parameters?["arguments"] as JsonObject ?? new JsonObject();
         string text;
         var isError = false;
         try

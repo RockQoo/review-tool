@@ -6,20 +6,22 @@ namespace ReviewTool.Core;
 // 호출 관계 빠른 조회. 자식은 호출자 본문의 소스 순서(첫 호출 줄)대로다. 후처리로 붙인 추정 연결도 제자리에 온다.
 public sealed class TraceIndex
 {
-    private static readonly List<TraceEdge> None = [];
-    private readonly Dictionary<string, List<TraceEdge>> children_;
+    private static readonly List<TraceEdge> s_noEdges = [];
+    private readonly Dictionary<string, List<TraceEdge>> _children;
 
     public TraceIndex(TraceGraph graph)
     {
-        children_ = graph.Edges.GroupBy(e => e.From).ToDictionary(g => g.Key,
-            g => g.OrderBy(e => e.CallSites.Count > 0 ? e.CallSites.Min(s => s.Line) : Int32.MaxValue).ToList());
+        _children = graph.Edges.GroupBy(e => e.From).ToDictionary(outgoingEdges => outgoingEdges.Key,
+            outgoingEdges => outgoingEdges
+                .OrderBy(e => e.CallSites.Count > 0 ? e.CallSites.Min(s => s.Line) : Int32.MaxValue).ToList());
         Callers =
-            graph.Edges.GroupBy(e => e.To).ToDictionary(g => g.Key, g => g.Select(e => e.From).Distinct().ToList());
+            graph.Edges.GroupBy(e => e.To).ToDictionary(incomingEdges => incomingEdges.Key,
+                incomingEdges => incomingEdges.Select(e => e.From).Distinct().ToList());
     }
 
     public Dictionary<string, List<string>> Callers { get; }
 
-    public List<TraceEdge> ChildrenOf(string id) => children_.GetValueOrDefault(id) ?? None;
+    public List<TraceEdge> ChildrenOf(string id) => _children.GetValueOrDefault(id) ?? s_noEdges;
 
     // from 본문에서 to 를 부른 줄들
     public IEnumerable<Int32> CallLines(string from, string to) =>
@@ -58,25 +60,25 @@ public static class TraceQueries
     public static List<(Int32? Line, List<TraceEdge> Edges)> GroupByLine(IEnumerable<TraceEdge> children)
     {
         var groups = new List<(Int32? Line, List<TraceEdge> Edges)>();
-        List<TraceEdge>? run = null;
+        List<TraceEdge>? runEdges = null;
         Int32? runLine = null;
         void Flush()
         {
-            if (run is { Count: > 0 })
+            if (runEdges is { Count: > 0 })
             {
-                groups.Add((run.Count > 1 ? runLine : null, run));
+                groups.Add((runEdges.Count > 1 ? runLine : null, runEdges));
             }
         }
         foreach (var e in children)
         {
             var line = IsGuess(e) ? null : FirstLine(e);
-            if (run is not null && line is not null && line == runLine)
+            if (runEdges is not null && line is not null && line == runLine)
             {
-                run.Add(e);
+                runEdges.Add(e);
                 continue;
             }
             Flush();
-            run = [e];
+            runEdges = [e];
             runLine = line;
         }
         Flush();
@@ -136,12 +138,12 @@ public static class TraceQueries
                      n => n.Name.Contains(query, StringComparison.OrdinalIgnoreCase),
                  })
         {
-            var found = nodes.Where(match).OrderBy(n => n.Kind == NodeKind.External)
+            var matches = nodes.Where(match).OrderBy(n => n.Kind == NodeKind.External)
                              .ThenBy(n => n.Name, StringComparer.Ordinal)
                              .ThenBy(n => n.File, StringComparer.Ordinal).Take(limit).ToList();
-            if (found.Count > 0)
+            if (matches.Count > 0)
             {
-                return found;
+                return matches;
             }
         }
         return [];
@@ -154,26 +156,26 @@ public static class TraceQueries
         {
             return null;
         }
-        var prev = new Dictionary<string, string?> { [entryNodeId] = null };
-        var queue = new Queue<string>([entryNodeId]);
-        while (queue.Count > 0)
+        var parents = new Dictionary<string, string?> { [entryNodeId] = null };
+        var pendingIds = new Queue<string>([entryNodeId]);
+        while (pendingIds.Count > 0)
         {
-            var id = queue.Dequeue();
+            var id = pendingIds.Dequeue();
             if (id == targetId)
             {
-                var path = new List<string>();
-                for (var cur = id; cur is not null; cur = prev[cur])
+                var pathIds = new List<string>();
+                for (var cur = id; cur is not null; cur = parents[cur])
                 {
-                    path.Add(cur);
+                    pathIds.Add(cur);
                 }
-                path.Reverse();
-                return path;
+                pathIds.Reverse();
+                return pathIds;
             }
             foreach (var e in index.ChildrenOf(id))
             {
-                if (prev.TryAdd(e.To, id))
+                if (parents.TryAdd(e.To, id))
                 {
-                    queue.Enqueue(e.To);
+                    pendingIds.Enqueue(e.To);
                 }
             }
         }
@@ -186,15 +188,15 @@ public static class TraceQueries
     {
         var sb = new StringBuilder();
         // 자식을 실제로 펼친 깊이
-        var expandedAt = new Dictionary<string, Int32>();
+        var expandedDepths = new Dictionary<string, Int32>();
         var lines = 0;
-        var cut = false;
+        var isTruncated = false;
 
         void Walk(string id, Int32 depth, TraceEdge? via)
         {
             if (lines >= maxLines)
             {
-                cut = true;
+                isTruncated = true;
                 return;
             }
             var n = graph.Nodes[id];
@@ -223,26 +225,26 @@ public static class TraceQueries
             var children = index.ChildrenOf(id);
             // 같은 깊이나 더 얕은 곳에서 이미 자식을 펼쳤으면 반복하지 않는다(재귀·공유 호출).
             // 깊이 제한으로 못 펼친 것은 기록하지 않아서, 더 얕은 경로에서 다시 만나면 펼친다.
-            var repeated = children.Count > 0 && expandedAt.TryGetValue(id, out var at) && at <= depth;
-            var cutHere = children.Count > 0 && !repeated && depth + 1 > maxDepth;
-            if (repeated)
+            var isRepeated = children.Count > 0 && expandedDepths.TryGetValue(id, out var at) && at <= depth;
+            var isCutHere = children.Count > 0 && !isRepeated && depth + 1 > maxDepth;
+            if (isRepeated)
             {
                 sb.Append("  (위에서 펼침)");
             }
             sb.Append("  id=").Append(id).Append('\n');
             lines++;
-            if (repeated || children.Count == 0)
+            if (isRepeated || children.Count == 0)
             {
                 return;
             }
-            if (cutHere)
+            if (isCutHere)
             {
                 sb.Append(' ', (depth + 1) * 2).Append("… (깊이 ").Append(maxDepth).Append(" 에서 자름, 호출 ")
                     .Append(children.Count).Append("개)\n");
                 lines++;
                 return;
             }
-            expandedAt[id] = depth;
+            expandedDepths[id] = depth;
             foreach (var e in children)
             {
                 Walk(e.To, depth + 1, e);
@@ -253,7 +255,7 @@ public static class TraceQueries
         {
             Walk(rootId, 0, null);
         }
-        if (cut)
+        if (isTruncated)
         {
             sb.Append("… (").Append(maxLines).Append("줄에서 자름)\n");
         }
@@ -261,18 +263,19 @@ public static class TraceQueries
     }
 
     // 줄 번호를 붙인 코드. 호출이 있는 줄 끝에 "// → 부른 함수" 를 단다.
-    public static string NumberedCode(TraceGraph graph, TraceIndex index, TraceNode node, ISet<Int32>? highlight = null)
+    public static string NumberedCode(TraceGraph graph, TraceIndex index, TraceNode node,
+                                      ISet<Int32>? highlightLines = null)
     {
         var calls = new Dictionary<Int32, List<string>>();
         foreach (var e in index.ChildrenOf(node.Id))
         {
             foreach (var s in e.CallSites)
             {
-                var list = calls.TryGetValue(s.Line, out var l) ? l : calls[s.Line] = [];
+                var lineNames = calls.TryGetValue(s.Line, out var existingNames) ? existingNames : calls[s.Line] = [];
                 var name = ShortName(graph.Nodes[e.To].Name) + (IsGuess(e) ? "(추정)" : "");
-                if (!list.Contains(name))
+                if (!lineNames.Contains(name))
                 {
-                    list.Add(name);
+                    lineNames.Add(name);
                 }
             }
         }
@@ -282,7 +285,7 @@ public static class TraceQueries
         for (var i = 0; i < lines.Length; i++)
         {
             var no = node.StartLine + i;
-            sb.Append(highlight?.Contains(no) == true ? '>' : ' ')
+            sb.Append(highlightLines?.Contains(no) == true ? '>' : ' ')
               .Append(no.ToString(CultureInfo.InvariantCulture).PadLeft(width)).Append(" | ")
               .Append(lines[i].TrimEnd('\r'));
             if (calls.TryGetValue(no, out var names))
@@ -291,7 +294,7 @@ public static class TraceQueries
             }
             sb.Append('\n');
         }
-        if (node.CodeTruncated)
+        if (node.IsCodeTruncated)
         {
             sb.Append("… 길어서 잘림 (").Append(node.File).Append(':').Append(node.EndLine).Append(" 까지)\n");
         }

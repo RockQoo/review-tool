@@ -72,7 +72,7 @@ internal static partial class LinkPass
         var dispatch = new Regex(config.DispatchCall);
         var dispatchEdges =
             graph.Edges.Where(e => graph.Nodes.TryGetValue(e.To, out var n) && dispatch.IsMatch(n.Name)).ToList();
-        var existing = graph.Edges.Select(e => (e.From, e.To)).ToHashSet();
+        var existingEdges = graph.Edges.Select(e => (e.From, e.To)).ToHashSet();
         var linked = 0;
         foreach (var edge in dispatchEdges)
         {
@@ -93,7 +93,7 @@ internal static partial class LinkPass
                                                              string.Equals(r.RelativeFile, site.File,
                                                                  StringComparison.OrdinalIgnoreCase)))
                 {
-                    if (!existing.Add((edge.From, reg.HandlerNodeId)))
+                    if (!existingEdges.Add((edge.From, reg.HandlerNodeId)))
                     {
                         continue;
                     }
@@ -126,8 +126,8 @@ internal static partial class LinkPass
         }
 
         // 클래스 → 직접 상속한 클래스들 (소스 텍스트의 class X : public Y)
-        var derived = new Dictionary<string, HashSet<string>>();
-        foreach (var file in SourceFiles.Enumerate(config.Root, SourceFiles.IsCode, config.Exclude))
+        var derivedClasses = new Dictionary<string, HashSet<string>>();
+        foreach (var file in SourceFiles.Enumerate(config.Root, SourceFiles.IsCode, config.ExcludePatterns))
         {
             var rel = Path.GetRelativePath(config.Root, file).Replace('\\', '/');
             if (!filter(rel))
@@ -138,7 +138,8 @@ internal static partial class LinkPass
             {
                 foreach (var b in BaseNames(m.Groups["bases"].Value))
                 {
-                    (derived.TryGetValue(b, out var set) ? set : derived[b] = []).Add(m.Groups["name"].Value);
+                    (derivedClasses.TryGetValue(b, out var derivedNames) ? derivedNames : derivedClasses[b] = [])
+                        .Add(m.Groups["name"].Value);
                 }
             }
         }
@@ -151,14 +152,14 @@ internal static partial class LinkPass
             var cls = parts[^2];
             // 손자 클래스까지
             var classes = new HashSet<string>();
-            var queue = new Queue<string>([cls]);
-            while (queue.Count > 0)
+            var pendingClasses = new Queue<string>([cls]);
+            while (pendingClasses.Count > 0)
             {
-                foreach (var d in derived.GetValueOrDefault(queue.Dequeue()) ?? [])
+                foreach (var d in derivedClasses.GetValueOrDefault(pendingClasses.Dequeue()) ?? [])
                 {
                     if (classes.Add(d))
                     {
-                        queue.Enqueue(d);
+                        pendingClasses.Enqueue(d);
                     }
                 }
             }

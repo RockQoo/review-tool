@@ -41,14 +41,15 @@ public enum FreshnessState
     Unknown,
 }
 
-public sealed record FreshnessReport(FreshnessState State, IReadOnlyList<string> Changed, IReadOnlyList<string> Added,
-                                     IReadOnlyList<string> Removed, bool ConfigChanged, string? Reason = null)
+public sealed record FreshnessReport(FreshnessState State, IReadOnlyList<string> ChangedFiles,
+                                     IReadOnlyList<string> AddedFiles,
+                                     IReadOnlyList<string> RemovedFiles, bool IsConfigChanged, string? Reason = null)
 {
-    public Int32 Count => Changed.Count + Added.Count + Removed.Count + (ConfigChanged ? 1 : 0);
+    public Int32 Count => ChangedFiles.Count + AddedFiles.Count + RemovedFiles.Count + (IsConfigChanged ? 1 : 0);
 
     public bool IsChanged(string relativeFile) =>
-        Changed.Contains(relativeFile, StringComparer.OrdinalIgnoreCase) ||
-        Removed.Contains(relativeFile, StringComparer.OrdinalIgnoreCase);
+        ChangedFiles.Contains(relativeFile, StringComparer.OrdinalIgnoreCase) ||
+        RemovedFiles.Contains(relativeFile, StringComparer.OrdinalIgnoreCase);
 }
 
 public static class Freshness
@@ -67,17 +68,17 @@ public static class Freshness
             return new FreshnessReport(FreshnessState.Unknown, [], [], [], false, $"분석한 폴더가 없습니다: {root}");
         }
 
-        var recorded = graph.Inputs.ToDictionary(i => i.File, StringComparer.OrdinalIgnoreCase);
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var changed = new List<string>();
-        var added = new List<string>();
+        var recordedInputs = graph.Inputs.ToDictionary(i => i.File, StringComparer.OrdinalIgnoreCase);
+        var seenFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var changedFiles = new List<string>();
+        var addedFiles = new List<string>();
         foreach (var path in currentFiles)
         {
             var rel = Path.GetRelativePath(root, path).Replace('\\', '/');
-            seen.Add(rel);
-            if (!recorded.TryGetValue(rel, out var before))
+            seenFiles.Add(rel);
+            if (!recordedInputs.TryGetValue(rel, out var before))
             {
-                added.Add(rel);
+                addedFiles.Add(rel);
                 continue;
             }
             var info = new FileInfo(path);
@@ -87,17 +88,18 @@ public static class Freshness
             }
             if (info.Length != before.Size || InputFile.HashOf(path) != before.Hash)
             {
-                changed.Add(rel);
+                changedFiles.Add(rel);
             }
         }
-        var removed = recorded.Keys.Where(k => !seen.Contains(k)).ToList();
-        var configChanged = currentConfigHash is not null && graph.ConfigHash.Length > 0 &&
+        var removedFiles = recordedInputs.Keys.Where(k => !seenFiles.Contains(k)).ToList();
+        var isConfigChanged = currentConfigHash is not null && graph.ConfigHash.Length > 0 &&
             currentConfigHash != graph.ConfigHash;
-        var state = changed.Count + added.Count + removed.Count == 0 && !configChanged
+        var state = changedFiles.Count + addedFiles.Count + removedFiles.Count == 0 && !isConfigChanged
             ? FreshnessState.Fresh
             : FreshnessState.Stale;
-        return new FreshnessReport(state, changed.Order().ToList(), added.Order().ToList(), removed.Order().ToList(),
-                                   configChanged);
+        return new FreshnessReport(state, changedFiles.Order().ToList(), addedFiles.Order().ToList(),
+                                   removedFiles.Order().ToList(),
+                                   isConfigChanged);
     }
 
     public static string HashText(string text) =>

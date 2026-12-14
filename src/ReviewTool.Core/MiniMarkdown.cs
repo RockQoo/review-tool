@@ -13,7 +13,7 @@ public static partial class MiniMarkdown
     {
         var sb = new StringBuilder();
         var lines = markdown.Replace("\r\n", "\n").Split('\n');
-        var inCode = false;
+        var isInCode = false;
         // "ul" | "ol"
         string? list = null;
 
@@ -31,11 +31,11 @@ public static partial class MiniMarkdown
             if (raw.TrimStart().StartsWith("```", StringComparison.Ordinal))
             {
                 CloseList();
-                sb.Append(inCode ? "</code></pre>" : "<pre><code>");
-                inCode = !inCode;
+                sb.Append(isInCode ? "</code></pre>" : "<pre><code>");
+                isInCode = !isInCode;
                 continue;
             }
-            if (inCode)
+            if (isInCode)
             {
                 sb.Append(WebUtility.HtmlEncode(raw)).Append('\n');
                 continue;
@@ -86,7 +86,7 @@ public static partial class MiniMarkdown
             sb.Append("<p>").Append(Inline(raw)).Append("</p>");
         }
         CloseList();
-        if (inCode)
+        if (isInCode)
         {
             sb.Append("</code></pre>");
         }

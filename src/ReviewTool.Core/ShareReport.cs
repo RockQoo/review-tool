@@ -13,13 +13,13 @@ public static class ShareReport
         // 비우면 모든 진입점
         public List<string> EntryNodeIds { get; set; } = [];
         // 진입점 함수 코드, 흐름 요약·점검 근거의 줄 텍스트
-        public bool IncludeSource { get; set; }
+        public bool ShouldIncludeSource { get; set; }
         // 분석 폴더(절대 경로)와 그 밖의 드라이브 경로를 그대로 둘지
-        public bool IncludeAbsolutePaths { get; set; }
-        public bool Tree { get; set; } = true;
-        public bool Journey { get; set; } = true;
-        public bool Summary { get; set; } = true;
-        public bool Checks { get; set; } = true;
+        public bool ShouldIncludeAbsolutePaths { get; set; }
+        public bool ShouldIncludeTree { get; set; } = true;
+        public bool ShouldIncludeJourney { get; set; } = true;
+        public bool ShouldIncludeSummary { get; set; } = true;
+        public bool ShouldIncludeChecks { get; set; } = true;
         public Int32 TreeDepth { get; set; } = 3;
         // 진입점을 전부 넣을 때 너무 길어지지 않게
         public Int32 MaxEntries { get; set; } = 60;
@@ -31,11 +31,11 @@ public static class ShareReport
                 ? graph.EntryPoints
                 : graph.EntryPoints.Where(e => options.EntryNodeIds.Contains(e.NodeId)))
             .Where(e => graph.Nodes.ContainsKey(e.NodeId))
-            .GroupBy(e => e.NodeId).Select(g => g.First())
+            .GroupBy(e => e.NodeId).Select(nodeEntries => nodeEntries.First())
             .ToList();
-        var shown = entries.Take(Math.Max(1, options.MaxEntries)).ToList();
+        var shownEntries = entries.Take(Math.Max(1, options.MaxEntries)).ToList();
         // 여정의 보낸 곳·받는 곳 색인은 한 번만 만든다(Build 는 진입점마다 개수를 새로 센다)
-        var journey = options.Journey && graph.Channels.Count > 0 ? new Journey(graph, index) : null;
+        var journey = options.ShouldIncludeJourney && graph.Channels.Count > 0 ? new Journey(graph, index) : null;
 
         var sb = new StringBuilder();
         sb.Append("# 흐름 보고서: ").Append(graph.TargetName).Append("\n\n");
@@ -44,13 +44,13 @@ public static class ShareReport
           .Append(" · 언어 ").Append(graph.Language)
           .Append(" · 진입점 ").Append(graph.EntryPoints.Count).Append(" · 함수 ").Append(graph.Nodes.Count).Append(" · 호출 ")
           .Append(graph.Edges.Count).Append('\n');
-        sb.Append("- 이 보고서: 진입점 ").Append(shown.Count).Append('개')
-          .Append(entries.Count > shown.Count ? $" (전체 {entries.Count}개 중 앞 {shown.Count}개)" : "")
-          .Append(" · 소스 본문 ").Append(options.IncludeSource ? "포함" : "뺌")
-          .Append(" · 절대 경로 ").Append(options.IncludeAbsolutePaths ? "포함" : "뺌").Append('\n');
+        sb.Append("- 이 보고서: 진입점 ").Append(shownEntries.Count).Append('개')
+          .Append(entries.Count > shownEntries.Count ? $" (전체 {entries.Count}개 중 앞 {shownEntries.Count}개)" : "")
+          .Append(" · 소스 본문 ").Append(options.ShouldIncludeSource ? "포함" : "뺌")
+          .Append(" · 절대 경로 ").Append(options.ShouldIncludeAbsolutePaths ? "포함" : "뺌").Append('\n');
         sb.Append("- 경로는 분석 폴더 기준 상대 경로(`파일:줄`)다.\n");
 
-        if (options.Checks && checks is not null)
+        if (options.ShouldIncludeChecks && checks is not null)
         {
             sb.Append("\n## 점검 규칙\n\n| 규칙 | 상태 | 지적 |\n|---|---|---|\n");
             foreach (var r in checks.Runs)
@@ -58,35 +58,35 @@ public static class ShareReport
                 sb.Append("| ").Append(Cell(r.Rule.Name)).Append(" | ")
                   .Append(r.State switch { RuleState.Off => "꺼짐", RuleState.Error => "오류", _ => "돌았음" }).Append(" | ")
                   .Append(r.State == RuleState.Ran
-                              ? r.Count + (r.Cut ? $" (상한 {Core.Checks.MaxFindingsPerRule}개에서 자름)" : "")
+                              ? r.Count + (r.IsTruncated ? $" (상한 {Core.Checks.MaxFindingsPerRule}개에서 자름)" : "")
                               : "-").Append(" |\n");
             }
             // 진입점과 무관한 지적(#include 등)은 여기서 한 번만
-            var global = checks.Findings.Where(f => f.Entries.Count == 0).ToList();
-            if (global.Count > 0)
+            var globalFindings = checks.Findings.Where(f => f.Entries.Count == 0).ToList();
+            if (globalFindings.Count > 0)
             {
                 sb.Append('\n');
-                AppendFindings(sb, global, options.IncludeSource);
+                AppendFindings(sb, globalFindings, options.ShouldIncludeSource);
             }
         }
 
-        foreach (var entry in shown)
+        foreach (var entry in shownEntries)
         {
             var node = graph.Nodes[entry.NodeId];
             sb.Append("\n---\n\n## ").Append(entry.Label).Append("  (").Append(entry.Group).Append(")\n\n");
             sb.Append("- 함수: `").Append(node.Name).Append("` ").Append(node.File).Append(':').Append(node.StartLine)
                 .Append('\n');
             sb.Append("- 진입점 근거: ").Append(entry.RegisteredAt).Append(" (").Append(entry.Detector).Append(")\n");
-            if (options.IncludeSource && node.Code.Length > 0)
+            if (options.ShouldIncludeSource && node.Code.Length > 0)
             {
                 sb.Append("\n```\n").Append(node.Code.TrimEnd()).Append('\n');
-                if (node.CodeTruncated)
+                if (node.IsCodeTruncated)
                 {
                     sb.Append("// … 잘림\n");
                 }
                 sb.Append("```\n");
             }
-            if (options.Tree)
+            if (options.ShouldIncludeTree)
             {
                 sb.Append("\n### 호출 트리 (깊이 ").Append(options.TreeDepth).Append(", 분석 범위 밖 함수는 뺌)\n\n```\n")
                   .Append(Tree(graph, index, entry.NodeId, options.TreeDepth).TrimEnd()).Append("\n```\n");
@@ -95,7 +95,7 @@ public static class ShareReport
             {
                 sb.Append('\n').Append(Demote(StripLimits(journey.ToText(journey.Build(entry.NodeId), entry.Label))));
             }
-            if (options.Summary)
+            if (options.ShouldIncludeSummary)
             {
                 var summary = FlowSummary.Build(graph, index, entry.NodeId);
                 if (summary.Items.Count > 0)
@@ -108,7 +108,7 @@ public static class ShareReport
                           .Append("] ")
                           .Append(i.CalleeId.Length > 0 ? graph.Nodes[i.CalleeId].Name : $"{caller.Name} 본문")
                           .Append("  (").Append(caller.File).Append(':').Append(i.Line).Append(')');
-                        if (options.IncludeSource && i.LineText.Length > 0)
+                        if (options.ShouldIncludeSource && i.LineText.Length > 0)
                         {
                             sb.Append("  `").Append(i.LineText.Replace('`', '\'')).Append('`');
                         }
@@ -116,14 +116,15 @@ public static class ShareReport
                     }
                 }
             }
-            if (options.Checks && checks is not null)
+            if (options.ShouldIncludeChecks && checks is not null)
             {
-                var mine = checks.Findings.Where(f => f.Entries.Contains(entry.NodeId)).ToList();
-                if (mine.Count > 0)
+                var entryFindings = checks.Findings.Where(f => f.Entries.Contains(entry.NodeId)).ToList();
+                if (entryFindings.Count > 0)
                 {
-                    sb.Append("\n### 점검 지적 ").Append(mine.Count).Append('개')
-                      .Append(mine.Count > MaxFindingsShown ? $" (앞 {MaxFindingsShown}개만)" : "").Append("\n\n");
-                    AppendFindings(sb, mine, options.IncludeSource);
+                    sb.Append("\n### 점검 지적 ").Append(entryFindings.Count).Append('개')
+                      .Append(entryFindings.Count > MaxFindingsShown ? $" (앞 {MaxFindingsShown}개만)" : "")
+                      .Append("\n\n");
+                    AppendFindings(sb, entryFindings, options.ShouldIncludeSource);
                 }
             }
         }
@@ -134,7 +135,7 @@ public static class ShareReport
             sb.Append("- ").Append(l).Append('\n');
         }
         var text = sb.ToString();
-        return options.IncludeAbsolutePaths ? text : HidePaths(text, graph.RootDirectory);
+        return options.ShouldIncludeAbsolutePaths ? text : HidePaths(text, graph.RootDirectory);
     }
 
     // 공유용 트리: 분석 범위 안 함수만, 내부 id 없이. 추정 연결·멈춘 이유·이미 펼친 함수는 표시한다.
@@ -142,7 +143,7 @@ public static class ShareReport
     {
         var sb = new StringBuilder();
         var lines = 0;
-        var expanded = new HashSet<string>();
+        var expandedIds = new HashSet<string>();
         void Walk(string id, Int32 depth, TraceEdge? via)
         {
             if (lines >= maxLines)
@@ -161,7 +162,7 @@ public static class ShareReport
                 sb.Append("  [멈춤: ").Append(stop).Append(']');
             }
             lines++;
-            if (!expanded.Add(id))
+            if (!expandedIds.Add(id))
             {
                 sb.Append("  (위에서 펼침)\n");
                 return;
@@ -170,7 +171,7 @@ public static class ShareReport
             var children = index.ChildrenOf(id)
                 .Where(e => graph.Nodes.TryGetValue(e.To, out var c) && c.Kind != NodeKind.External &&
                        !TraceQueries.IsAddressOnly(graph, e))
-                .GroupBy(e => e.To).Select(g => g.First()).ToList();
+                .GroupBy(e => e.To).Select(calleeEdges => calleeEdges.First()).ToList();
             if (depth >= maxDepth)
             {
                 if (children.Count > 0)
@@ -202,17 +203,17 @@ public static class ShareReport
 
     private const Int32 MaxFindingsShown = 50;
 
-    private static void AppendFindings(StringBuilder sb, List<Checks.Finding> findings, bool includeSource)
+    private static void AppendFindings(StringBuilder sb, List<Checks.Finding> findings, bool shouldIncludeSource)
     {
         foreach (var f in findings.Take(MaxFindingsShown))
         {
             sb.Append("- **").Append(f.Rule).Append("** ").Append(f.Title).Append(" · 확실도 ")
               .Append(Core.Checks.CertaintyText(f.Certainty))
               .Append(" · ").Append(f.Site).Append('\n');
-            foreach (var e in f.Evidence.Take(5))
+            foreach (var e in f.EvidenceItems.Take(5))
             {
                 sb.Append("  - ").Append(e.Site).Append(' ').Append(e.Note);
-                if (includeSource && e.Text.Length > 0)
+                if (shouldIncludeSource && e.Text.Length > 0)
                 {
                     sb.Append("  `").Append(e.Text.Replace('`', '\'')).Append('`');
                 }

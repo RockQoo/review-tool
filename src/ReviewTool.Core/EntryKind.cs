@@ -15,7 +15,7 @@ public static class EntryKind
     public const string Function = "function";
 
     // 화면에 보이는 순서
-    public static readonly string[] All = [Packet, Message, Start, Test, Function];
+    public static readonly string[] AllKinds = [Packet, Message, Start, Test, Function];
 
     public static string Label(string kind) => kind switch
     {

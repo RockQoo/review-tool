@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace ReviewTool.Core;
@@ -64,7 +65,7 @@ public sealed class Trail
 
     // 누른 자리에 이미 붙인 자식(다시 누르면 새로 만들지 않고 그 자식으로 간다)
     public TrailNode? ChildAt(string parentId, TrailSite site) =>
-        ChildrenOf(parentId).FirstOrDefault(n => n.Site is { } s && s.SameSpot(site));
+        ChildrenOf(parentId).FirstOrDefault(n => n.Site is { } s && s.IsSameSpot(site));
 
     // parent 본문의 site 에서 누른 이름의 정의를 parent 의 자식으로 붙인다. 같은 자리·같은 정의가 이미 있으면 그것을 돌려준다.
     public (TrailNode Node, bool Created) Attach(string parentId, TrailSite site, DefinitionTarget target,
@@ -76,7 +77,7 @@ public sealed class Trail
         }
         var key = TrailNode.KeyOf(target.Name, target.Signature, target.File);
         if (ChildrenOf(parentId)
-                .FirstOrDefault(n => n.Site is { } s && s.SameSpot(site) && n.Key == key) is { } existing)
+                .FirstOrDefault(n => n.Site is { } s && s.IsSameSpot(site) && n.Key == key) is { } existing)
         {
             return (existing, false);
         }
@@ -95,22 +96,22 @@ public sealed class Trail
         {
             return false;
         }
-        var doomed = new HashSet<string>(Subtree(id));
-        Nodes.RemoveAll(n => doomed.Contains(n.Id));
+        var doomedIds = new HashSet<string>(Subtree(id));
+        Nodes.RemoveAll(n => doomedIds.Contains(n.Id));
         UpdatedAt = DateTimeOffset.Now;
         return true;
     }
 
     public IEnumerable<string> Subtree(string id)
     {
-        var stack = new Stack<string>([id]);
-        while (stack.Count > 0)
+        var pendingIds = new Stack<string>([id]);
+        while (pendingIds.Count > 0)
         {
-            var cur = stack.Pop();
+            var cur = pendingIds.Pop();
             yield return cur;
             foreach (var c in Nodes.Where(n => n.ParentId == cur))
             {
-                stack.Push(c.Id);
+                pendingIds.Push(c.Id);
             }
         }
     }
@@ -151,17 +152,17 @@ public sealed class Trail
     // 뿌리에서 이 노드까지(뿌리가 먼저)
     public List<TrailNode> PathTo(string id)
     {
-        var path = new List<TrailNode>();
+        var pathNodes = new List<TrailNode>();
         for (var n = Find(id); n is not null; n = ParentOf(n))
         {
-            path.Insert(0, n);
-            if (path.Count > Nodes.Count)
+            pathNodes.Insert(0, n);
+            if (pathNodes.Count > Nodes.Count)
             {
                 // 깨진 파일(부모 고리) 방어
                 break;
             }
         }
-        return path;
+        return pathNodes;
     }
 }
 
@@ -176,7 +177,8 @@ public sealed class TrailNode
     public string Name { get; set; } = "";
     public DefinitionKind Kind { get; set; }
     // 범위 밖 정의: 따라가지 않는 잎
-    public bool External { get; set; }
+    [JsonPropertyName("External")]
+    public bool IsExternal { get; set; }
     // 범위 안: 상대 경로, 밖: 절대 경로
     public string File { get; set; } = "";
     // 붙일 때의 위치(힌트). 그릴 때는 TrailLocator 가 지금 코드에서 다시 찾는다
@@ -189,11 +191,13 @@ public sealed class TrailNode
     // 붙일 때(또는 "지금 코드로" 누를 때)의 본문 지문
     public string BodyHash { get; set; } = "";
     public string Via { get; set; } = "";
-    public bool Guess { get; set; }
+    [JsonPropertyName("Guess")]
+    public bool IsGuess { get; set; }
 
     // 부모 본문에서 누른 자리. 뿌리는 null.
     public TrailSite? Site { get; set; }
-    public bool Collapsed { get; set; }
+    [JsonPropertyName("Collapsed")]
+    public bool IsCollapsed { get; set; }
 
     // 검토 기록과 같은 열쇠(이름|시그니처, 시그니처가 없으면 이름|파일)
     public string Key => KeyOf(Name, Signature, File);
@@ -211,7 +215,7 @@ public sealed class TrailNode
         Site = site,
         Name = target.Name,
         Kind = target.Kind,
-        External = target.External,
+        IsExternal = target.IsExternal,
         File = target.File,
         StartLine = target.StartLine,
         EndLine = target.EndLine,
@@ -221,7 +225,7 @@ public sealed class TrailNode
         Signature = target.Signature,
         BodyHash = target.BodyHash,
         Via = target.Via,
-        Guess = target.Guess,
+        IsGuess = target.IsGuess,
     };
 
     // 지금 코드 기준으로 위치·지문을 고친다("바뀜"을 사람이 확인했을 때)
@@ -248,13 +252,13 @@ public sealed class TrailSite
     // 누른 이름(Move, world_)
     public string Text { get; set; } = "";
 
-    public bool SameSpot(TrailSite other) => Offset == other.Offset && Column == other.Column && Text == other.Text;
+    public bool IsSameSpot(TrailSite other) => Offset == other.Offset && Column == other.Column && Text == other.Text;
 }
 
 // 트레일 파일 읽기·쓰기. data/<대상>/trails/<id>.json
 public static partial class TrailStore
 {
-    private static readonly JsonSerializerOptions Json = new()
+    private static readonly JsonSerializerOptions s_json = new()
     {
         WriteIndented = true,
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
@@ -294,7 +298,7 @@ public static partial class TrailStore
     {
         try
         {
-            var trail = File.Exists(path) ? JsonSerializer.Deserialize<Trail>(File.ReadAllText(path), Json) : null;
+            var trail = File.Exists(path) ? JsonSerializer.Deserialize<Trail>(File.ReadAllText(path), s_json) : null;
             return trail is { Nodes.Count: > 0 } && IsValidId(trail.Id) ? trail : null;
         }
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
@@ -309,7 +313,7 @@ public static partial class TrailStore
         var path = PathOf(paths, trail.Id);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var temp = $"{path}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(trail, Json));
+        File.WriteAllText(temp, JsonSerializer.Serialize(trail, s_json));
         File.Move(temp, path, overwrite: true);
     }
 

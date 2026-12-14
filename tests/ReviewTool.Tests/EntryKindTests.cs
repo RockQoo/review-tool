@@ -51,23 +51,23 @@ public class EntryKindTests
         {
             Name = "t",
             Root = "C:/x",
-            EntryPoints = [new EntryPointRule { Name = "r", Pattern = "x", Macro = true, Kind = EntryKind.Test }],
+            EntryPoints = [new EntryPointRule { Name = "r", Pattern = "x", IsMacro = true, Kind = EntryKind.Test }],
         };
         Assert.NotEqual(plain.ContentHash(), marked.ContentHash());
     }
 
     // 같은 함수를 일반 규칙(Handle*, 패킷)과 메시지 통로(crossProcess: false)가 함께 찾으면 메시지다(일반 규칙이 먼저 처리돼도).
-    private static readonly MessageChannel Lane = new()
+    private static readonly MessageChannel s_lane = new()
     {
         Name = "레인",
-        CrossProcess = false,
+        IsCrossProcess = false,
         Send = @"\bPush\b",
         Key = @"\b(?<key>EMsg(?:\.|::)\w+)",
         Register = @"\bRegist\(\s*(?<key>EMsg(?:\.|::)\w+)\s*,\s*&?(?:(?<class>\w+)::)?(?<method>\w+)\s*\)",
     };
 
     [Fact]
-    public async Task CSharp_메시지_통로_등록이_일반_규칙보다_우선한다()
+    public async Task CSharp_메시지_통로_등록이_일반_규칙보다_우선한다Async()
     {
         var root = Directory.CreateTempSubdirectory("rt-kind-cs").FullName;
         var data = Directory.CreateTempSubdirectory("rt-kind-cs-data").FullName;
@@ -95,7 +95,7 @@ public class EntryKindTests
                 Root = root,
                 Language = "csharp",
                 EntryPoints = [handle],
-                Channels = [Lane]
+                Channels = [s_lane]
             };
 
             var graph =
@@ -114,7 +114,7 @@ public class EntryKindTests
 
     // 실제 clangd 로 분석한다. clangd 가 없는 PC 에서는 아무것도 하지 않고 통과한다.
     [Fact]
-    public async Task Cpp_메시지_통로_등록이_일반_규칙보다_우선한다()
+    public async Task Cpp_메시지_통로_등록이_일반_규칙보다_우선한다Async()
     {
         string clangd;
         try
@@ -154,13 +154,13 @@ public class EntryKindTests
                 Name = "k",
                 Root = root,
                 EntryPoints = [handle],
-                Channels = [Lane],
+                Channels = [s_lane],
                 Cpp = new CppOptions
                 {
                     Clangd = clangd,
                     CompileFrom = "flags",
                     Standard = "c++20",
-                    DetectMsvc = false,
+                    ShouldDetectMsvc = false,
                     IndexTimeoutSeconds = 120
                 },
             };

@@ -13,7 +13,7 @@ public class GameServerViewTests
     public void 보내는_곳은_직접_이름과_변수_타입으로_찾고_받은_인자와_주석은_뺀다()
     {
         var node = new TraceNode { Id = "H@1", Name = "H::Handle", File = "a.cpp", StartLine = 10 };
-        var body = Body(10, """
+        var bodyLines = Body(10, """
             void H::Handle(const Session& s, const C2SLogin& packet)
             {
                 // SendPacket(PacketId::X2YFake)
@@ -25,7 +25,7 @@ public class GameServerViewTests
                 switch (id) { case PacketId::C2ZMove: break; }
             }
             """);
-        var sites = MessagePass.Scan(MessageChannel.DefaultPacket(), node, body);
+        var sites = MessagePass.Scan(MessageChannel.DefaultPacket(), node, bodyLines);
 
         var sends = sites.Where(s => s.Role == MessageRole.Send).Select(s => (s.Key, s.Site.Line, s.How)).ToList();
         // 받은 인자(C2SLogin)·주석은 아님
@@ -44,7 +44,7 @@ public class GameServerViewTests
     //                                               ─W2CResult→ (받는 곳 없음)
     private static TraceGraph TwoHops()
     {
-        var g = new TraceGraph { Channels = [new ChannelInfo { Name = "패킷", CrossProcess = true }] };
+        var g = new TraceGraph { Channels = [new ChannelInfo { Name = "패킷", IsCrossProcess = true }] };
         void Node(string id, string name, string file, Int32 start, Int32 lines) =>
             g.Nodes[id] = new TraceNode
             {
@@ -120,7 +120,7 @@ public class GameServerViewTests
         // case W2ZA 다음 줄(43)에서 부름
         Assert.Equal(("S", "W2ZA", "Zone"), (stream.NodeId, stream.Key, stream.Process));
         Assert.Null(stream.SenderId);
-        Assert.Equal(["S", "A"], stream.Path);
+        Assert.Equal(["S", "A"], stream.PathIds);
 
         var world = Assert.Single(stream.Children);
         Assert.Equal(("W", "G2WRelay", "W2ZA", "W"), (world.NodeId, world.Key, world.LinkKey, world.SenderId));
@@ -142,7 +142,7 @@ public class GameServerViewTests
         var world = Assert.Single(down.Children);
         Assert.Equal(("W", "G2WRelay"), (world.NodeId, world.Key));
         // 보낸 함수까지의 경로
-        Assert.Equal(["G"], world.Path);
+        Assert.Equal(["G"], world.PathIds);
 
         var exit = Assert.Single(world.Children, c => c.Kind == JourneyKind.Exit);
         Assert.Equal("W2CResult", exit.LinkKey);
@@ -231,7 +231,7 @@ public class GameServerViewTests
         var r = FlowSummary.Build(g, new TraceIndex(g), "E");
         Assert.Equal([("D", 0), ("C", 1)], r.Items.Select(i => (i.CalleeId, i.Depth)).ToList());
         Assert.Equal("Db::Query(\"usp_x\");", r.Items[0].LineText);
-        Assert.Equal(["E", "Y", "C"], r.Items[1].Path);
+        Assert.Equal(["E", "Y", "C"], r.Items[1].PathIds);
         Assert.Equal(["DB", "캐시"], r.AllTags);
         Assert.Contains("- [DB] Db::Query  (a.cpp:3)", FlowSummary.ToText(g, r, "H"));
     }
@@ -319,7 +319,7 @@ public class GameServerViewTests
     public void 같은_이름이라도_다른_통로의_받는_곳과는_잇지_않는다()
     {
         var g = TwoHops();
-        g.Channels.Add(new ChannelInfo { Name = "다른 통로", CrossProcess = true });
+        g.Channels.Add(new ChannelInfo { Name = "다른 통로", IsCrossProcess = true });
         g.Messages.Add(new MessageSite
         {
             Channel = "다른 통로",
@@ -361,7 +361,7 @@ public class GameServerViewTests
     [Fact]
     public void 여정은_전체_상한을_넘지_않는다()
     {
-        var g = new TraceGraph { Channels = [new ChannelInfo { Name = "p", CrossProcess = true }] };
+        var g = new TraceGraph { Channels = [new ChannelInfo { Name = "p", IsCrossProcess = true }] };
         g.Nodes["R"] = new TraceNode
         {
             Id = "R",
@@ -444,7 +444,7 @@ public class GameServerViewTests
                 Channels = [new MessageChannel
                 {
                     Name = "lane",
-                    CrossProcess = false,
+                    IsCrossProcess = false,
                     Send = @"\bPushMsg\b",
                     Key = @"\b(?<key>E\w+::\w+)"
                 }],

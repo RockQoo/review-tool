@@ -8,9 +8,9 @@ public static class FlowSummary
 {
     // CalleeId 가 "" 이면 호출이 아니라 본문 규칙(tags[].code)에 걸린 줄이다(CallerId 본문의 Line).
     public sealed record Item(IReadOnlyList<string> Tags, string CalleeId, string CallerId, Int32 Line, string LineText,
-                              Int32 Depth, IReadOnlyList<string> Path, string Resolution);
+                              Int32 Depth, IReadOnlyList<string> PathIds, string Resolution);
 
-    public sealed record Result(IReadOnlyList<Item> Items, bool Cut, IReadOnlyList<string> AllTags);
+    public sealed record Result(IReadOnlyList<Item> Items, bool IsTruncated, IReadOnlyList<string> AllTags);
 
     public static readonly string[] Limits =
     [
@@ -23,13 +23,13 @@ public static class FlowSummary
                                Int32 limit = 400)
     {
         var items = new List<Item>();
-        var expanded = new HashSet<string>();
-        var cut = false;
+        var expandedIds = new HashSet<string>();
+        var isTruncated = false;
 
-        void Walk(List<string> path, Int32 depth)
+        void Walk(List<string> pathIds, Int32 depth)
         {
-            var id = path[^1];
-            if (!expanded.Add(id))
+            var id = pathIds[^1];
+            if (!expandedIds.Add(id))
             {
                 return;
             }
@@ -46,14 +46,15 @@ public static class FlowSummary
                 {
                     var hit = lineHits.Dequeue();
                     items.Add(
-                        new Item(hit.Tags, "", id, hit.Line, LineText(caller, hit.Line), depth, [.. path], "Static"));
+                        new Item(hit.Tags, "", id, hit.Line, LineText(caller, hit.Line), depth, [.. pathIds],
+                                 "Static"));
                 }
             }
             foreach (var e in edges)
             {
                 if (items.Count >= limit)
                 {
-                    cut = true;
+                    isTruncated = true;
                     return;
                 }
                 LinesBefore(e.CallSites.Count > 0 ? e.CallSites.Min(s => s.Line) : Int32.MaxValue);
@@ -66,18 +67,18 @@ public static class FlowSummary
                 {
                     var line = e.CallSites.Count > 0 ? e.CallSites.Min(s => s.Line) : caller.StartLine;
                     items.Add(
-                        new Item(callee.Tags, e.To, id, line, LineText(caller, line), depth, [.. path, e.To],
+                        new Item(callee.Tags, e.To, id, line, LineText(caller, line), depth, [.. pathIds, e.To],
                                  e.Resolution));
                 }
-                if (depth < maxDepth && callee.Kind != NodeKind.External && !path.Contains(e.To))
+                if (depth < maxDepth && callee.Kind != NodeKind.External && !pathIds.Contains(e.To))
                 {
-                    Walk([.. path, e.To], depth + 1);
+                    Walk([.. pathIds, e.To], depth + 1);
                 }
             }
             LinesBefore(Int32.MaxValue);
             if (lineHits.Count > 0)
             {
-                cut = true;
+                isTruncated = true;
             }
         }
 
@@ -86,7 +87,7 @@ public static class FlowSummary
             Walk([rootId], 0);
         }
         var tags = items.SelectMany(i => i.Tags).Distinct().ToList();
-        return new Result(items, cut, tags);
+        return new Result(items, isTruncated, tags);
     }
 
     private static string LineText(TraceNode node, Int32 line)
@@ -116,7 +117,7 @@ public static class FlowSummary
             }
             sb.Append('\n');
         }
-        if (result.Cut)
+        if (result.IsTruncated)
         {
             sb.Append("… (개수 제한에서 자름)\n");
         }

@@ -12,8 +12,10 @@ public sealed class TargetConfig
     public string Language { get; set; } = "cpp";
 
     // 분석할 소스(루트 기준 glob). 비우면 전부.
-    public List<string> Include { get; set; } = [];
-    public List<string> Exclude { get; set; } = [];
+    [JsonPropertyName("include")]
+    public List<string> IncludePatterns { get; set; } = [];
+    [JsonPropertyName("exclude")]
+    public List<string> ExcludePatterns { get; set; } = [];
 
     public List<EntryPointRule> EntryPoints { get; set; } = [];
 
@@ -56,11 +58,11 @@ public sealed class TargetConfig
     };
 
     // targets/<이름>.json 으로 저장. 같은 이름이 있으면 overwrite 가 false 일 때 실패한다.
-    public string Save(string targetsDirectory, bool overwrite = false)
+    public string Save(string targetsDirectory, bool shouldOverwrite = false)
     {
         Directory.CreateDirectory(targetsDirectory);
         var path = Path.Combine(targetsDirectory, Name + ".json");
-        if (File.Exists(path) && !overwrite)
+        if (File.Exists(path) && !shouldOverwrite)
         {
             throw new IOException($"이미 있는 대상 이름입니다: {Name}");
         }
@@ -117,7 +119,8 @@ public sealed class EntryPointRule
     // 본문의 호출 위치마다 정의를 따라가 호출을 찾는다(CallTreeWalker.BodyCallsAsync).
     // 기본값이면 저장·설정 지문에 넣지 않는다(이 값이 없던 기존 설정의 분석 결과가 "설정 바뀜"이 되지 않게).
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
-    public bool Macro { get; set; }
+    [JsonPropertyName("macro")]
+    public bool IsMacro { get; set; }
     // 진입점 종류(화면 필터): packet·message·start·test·function (한글 패킷·메시지·시작·테스트·함수도 받는다).
     // 비우면 규칙 이름으로 추정한다(EntryKind.Infer). 비었으면 저장·설정 지문에 넣지 않는다.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -129,7 +132,8 @@ public sealed class MessageChannel
 {
     public string Name { get; set; } = "";
     // true: 다른 프로세스로 가는 패킷. false: 같은 프로세스 안 메시지(보낸 곳 → 핸들러를 호출 선으로 잇는다).
-    public bool CrossProcess { get; set; } = true;
+    [JsonPropertyName("crossProcess")]
+    public bool IsCrossProcess { get; set; } = true;
     // 보내는 호출(이 정규식이 걸린 문장에서 이름을 찾는다).
     public string Send { get; set; } = "";
     // 문장에서 이름을 뽑는 정규식. 이름 있는 그룹 key.
@@ -146,7 +150,7 @@ public sealed class MessageChannel
     public static MessageChannel DefaultPacket() => new()
     {
         Name = "패킷",
-        CrossProcess = true,
+        IsCrossProcess = true,
         Send = @"\bSend\w*\s*\(",
         Key = @"\b(?:PacketId|PacketType|Opcode|MsgId|ProtocolId)::(?<key>\w+)|\b(?<key>\w+)::k?PacketId\b",
         KeyName = @"^[A-Z][A-Za-z0-9]?2[A-Z]\w+$",
@@ -187,6 +191,7 @@ public sealed class CppOptions
     public Dictionary<string, string> Macros { get; set; } = [];
     // 표준 라이브러리 헤더 경로. 비우면 Windows 에서는 Visual Studio 를 찾아 자동으로 채운다.
     public List<string> SystemIncludeDirs { get; set; } = [];
-    public bool DetectMsvc { get; set; } = true;
+    [JsonPropertyName("detectMsvc")]
+    public bool ShouldDetectMsvc { get; set; } = true;
     public Int32 IndexTimeoutSeconds { get; set; } = 600;
 }

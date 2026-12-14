@@ -46,17 +46,17 @@ public class TrailTests
     public void 같은_자리를_다시_누르면_새로_만들지_않는다()
     {
         var trail = Trail.Start(Target("Zone::Handle"));
-        var (first, created1) = trail.Attach(trail.Root.Id, Site(2, 4, "Move"), Target("World::Move"));
-        var (again, created2) = trail.Attach(trail.Root.Id, Site(2, 4, "Move"), Target("World::Move"));
-        Assert.True(created1);
-        Assert.False(created2);
+        var (first, isCreated1) = trail.Attach(trail.Root.Id, Site(2, 4, "Move"), Target("World::Move"));
+        var (again, isCreated2) = trail.Attach(trail.Root.Id, Site(2, 4, "Move"), Target("World::Move"));
+        Assert.True(isCreated1);
+        Assert.False(isCreated2);
         Assert.Same(first, again);
         Assert.Same(first, trail.ChildAt(trail.Root.Id, Site(2, 4, "Move")));
         Assert.Null(trail.ChildAt(trail.Root.Id, Site(2, 5, "Move")));
 
         // 같은 자리에서 다른 후보(구현)를 고르면 형제로 붙는다
-        var (other, created3) = trail.Attach(trail.Root.Id, Site(2, 4, "Move"), Target("Mage::Move"));
-        Assert.True(created3);
+        var (other, isCreated3) = trail.Attach(trail.Root.Id, Site(2, 4, "Move"), Target("Mage::Move"));
+        Assert.True(isCreated3);
         Assert.NotEqual(first.Id, other.Id);
         Assert.Equal(2, trail.ChildrenOf(trail.Root.Id).Count);
     }
@@ -137,7 +137,8 @@ public class TrailTests
             var file = Path.Combine(root, "A.cpp");
             File.WriteAllText(file, "void Move(int x)\n{\n    Step(x);\n}\n");
             var finder =
-                new ClangdDefinitionResolver(new TargetConfig { Root = root }, new WorkPaths(root, "w", create: false));
+                new ClangdDefinitionResolver(new TargetConfig { Root = root },
+                                             new WorkPaths(root, "w", shouldCreate: false));
             string[] Read(string p) => File.Exists(p) ? File.ReadAllLines(p) : [];
 
             var target = new DefinitionTarget
@@ -207,10 +208,10 @@ public class TrailTests
         var graph = new TraceGraph { Nodes = { ["n1"] = node } };
         var resolved =
             new DefinitionTarget { Name = "Move", File = "Src/World.cpp", StartLine = 3, Kind = DefinitionKind.Method };
-        var merged =
+        var mergedTargets =
             TrailLinks.Merge(DefinitionResult.Found([resolved]), graph, Trail.Start(t).Root, 1, "", new NoSpan(),
                              _ => []);
-        Assert.Equal("World::Move", Assert.Single(merged).Name);
+        Assert.Equal("World::Move", Assert.Single(mergedTargets).Name);
     }
 
     [Fact]
@@ -271,10 +272,11 @@ public class TrailTests
             Via = "정의"
         };
 
-        var onLine = TrailLinks.Merge(DefinitionResult.Found([resolved]), graph, parent, 5, "", new NoSpan(), _ => []);
-        Assert.Equal(["Dispatcher::Dispatch", "Zone::HandleMove"], onLine.Select(t => t.Name));
-        Assert.True(onLine[1].Guess);
-        Assert.Contains("추정", onLine[1].Via);
+        var lineTargets =
+            TrailLinks.Merge(DefinitionResult.Found([resolved]), graph, parent, 5, "", new NoSpan(), _ => []);
+        Assert.Equal(["Dispatcher::Dispatch", "Zone::HandleMove"], lineTargets.Select(t => t.Name));
+        Assert.True(lineTargets[1].IsGuess);
+        Assert.Contains("추정", lineTargets[1].Via);
 
         // 다른 줄에서 누르면 더하지 않는다
         Assert.Single(

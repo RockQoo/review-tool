@@ -239,9 +239,9 @@
         var isSel = selected == node.Id;
         <div class="trail-node" id="tn-@node.Id">
             <div class="trail-head @(isSel ? "selected" : "")" tabindex="0" role="treeitem" aria-selected="@(isSel ? "true" : "false")"
-                 aria-expanded="@(children.Count > 0 ? (node.Collapsed ? "false" : "true") : null)"
+                 aria-expanded="@(children.Count > 0 ? (node.IsCollapsed ? "false" : "true") : null)"
                  @onclick="() => selected = node.Id" @onkeydown="e => OnHeadKey(e, node)">
-                <span class="twisty" aria-hidden="true" @onclick="() => ToggleCollapse(node)" @onclick:stopPropagation="true">@(node.Collapsed ? "▸" : "▾")</span>
+                <span class="twisty" aria-hidden="true" @onclick="() => ToggleCollapse(node)" @onclick:stopPropagation="true">@(node.IsCollapsed ? "▸" : "▾")</span>
                 @if (number > 0)
                 {
                     <span class="trail-num" title="부모 본문의 @(number)번 자리에서 따라옴">@TrailText.Circled(number)</span>
@@ -271,12 +271,12 @@
                             break;
                     }
                 }
-                @if (node.Guess)
+                @if (node.IsGuess)
                 {
                     <span class="badge guess" title="분석기가 소스 텍스트로 추정한 연결에서 고른 노드">@node.Via</span>
                 }
                 <span class="trail-tools">
-                    @if (!node.External && body is { StartLine: > 0 })
+                    @if (!node.IsExternal && body is { StartLine: > 0 })
                     {
                         var openLine = body.StartLine;
                         <button class="link" title="편집기에서 열기" @onclick="() => OnOpen.InvokeAsync((node.File, openLine))" @onclick:stopPropagation="true">열기</button>
@@ -298,7 +298,7 @@
                     </button>
                 </div>
             }
-            @if (!node.Collapsed)
+            @if (!node.IsCollapsed)
             {
                 @if (body is null)
                 {
@@ -340,8 +340,8 @@
                             <button class="trail-candidate" @onclick="() => AttachChosen(node, ch.Site, pick)">
                                 <span class="mono">@t.Name</span>
                                 <span class="loc">@t.File@(t.StartLine > 0 ? $":{t.StartLine}" : "")</span>
-                                <span class="badge @(t.Guess ? "guess" : "")">@t.Via</span>
-                                @if (t.External)
+                                <span class="badge @(t.IsGuess ? "guess" : "")">@t.Via</span>
+                                @if (t.IsExternal)
                                 {
                                     <span class="badge">외부</span>
                                 }
@@ -498,7 +498,7 @@
             return;
         }
         // 확실한 정의 하나면 바로 붙이고, 여럿이거나 추정(이름으로 찾음·분석기 추정 연결)이면 사람이 고른다
-        if (targets.Count == 1 && !targets[0].Guess)
+        if (targets.Count == 1 && !targets[0].IsGuess)
         {
             AttachChosen(node, site, targets[0]);
             return;
@@ -524,7 +524,7 @@
         {
             return;
         }
-        var folded = trail.PathTo(node.Id).SkipLast(1).Where(n => n.Collapsed).Select(n => n.Id).ToList();
+        var folded = trail.PathTo(node.Id).SkipLast(1).Where(n => n.IsCollapsed).Select(n => n.Id).ToList();
         if (folded.Count > 0)
         {
             Apply(t =>
@@ -533,7 +533,7 @@
                 {
                     if (t.Find(id) is { } n)
                     {
-                        n.Collapsed = false;
+                        n.IsCollapsed = false;
                     }
                 }
             });
@@ -546,9 +546,9 @@
     private void JumpToSite(TrailNode parent, int line)
     {
         selected = parent.Id;
-        if (parent.Collapsed)
+        if (parent.IsCollapsed)
         {
-            Apply(t => t.Find(parent.Id)!.Collapsed = false);
+            Apply(t => t.Find(parent.Id)!.IsCollapsed = false);
         }
         flash = (parent.Id, line);
         scrollTo = $"#tl-{parent.Id}-{line}";
@@ -561,7 +561,7 @@
         {
             if (t.Find(id) is { } n)
             {
-                n.Collapsed = !n.Collapsed;
+                n.IsCollapsed = !n.IsCollapsed;
             }
         });
     }
@@ -597,7 +597,7 @@
                 go = trail.ParentOf(node);
                 break;
             case "ArrowRight" when children.Count > 0:
-                if (node.Collapsed)
+                if (node.IsCollapsed)
                 {
                     ToggleCollapse(node);
                 }

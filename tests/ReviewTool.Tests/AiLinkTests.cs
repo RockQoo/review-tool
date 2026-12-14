@@ -86,7 +86,8 @@ public class AiLinkTests
     [Fact]
     public void 코드를_빼면_구조만_남는다()
     {
-        var md = FlowContext.ToMarkdown(Sample(), ["E@1", "A@1"], new FlowContext.Options { IncludeCode = false });
+        var md = FlowContext.ToMarkdown(Sample(), ["E@1", "A@1"],
+                                        new FlowContext.Options { ShouldIncludeCode = false });
 
         Assert.DoesNotContain("```", md);
         Assert.DoesNotContain("world_.Enter", md);
@@ -277,13 +278,13 @@ public class AiLinkTests
         public string Root { get; } = Directory.CreateTempSubdirectory("rt-mcp").FullName;
         public McpServer Server { get; }
 
-        public McpFixture(bool withResult = true)
+        public McpFixture(bool hasResult = true)
         {
             var targets = Directory.CreateDirectory(Path.Combine(Root, "targets")).FullName;
             var data = Path.Combine(Root, "data");
             var repo = Directory.CreateDirectory(Path.Combine(Root, "repo")).FullName;
-            new TargetConfig { Name = "t", Root = repo }.Save(targets, overwrite: true);
-            if (withResult)
+            new TargetConfig { Name = "t", Root = repo }.Save(targets, shouldOverwrite: true);
+            if (hasResult)
             {
                 var g = Sample();
                 g.RootDirectory = repo;
@@ -357,14 +358,14 @@ public class AiLinkTests
 
         // 설정의 root 를 다른 폴더로 바꿈(재분석 전)
         var other = Directory.CreateDirectory(Path.Combine(f.Root, "other")).FullName;
-        new TargetConfig { Name = "t", Root = other }.Save(Path.Combine(f.Root, "targets"), overwrite: true);
+        new TargetConfig { Name = "t", Root = other }.Save(Path.Combine(f.Root, "targets"), shouldOverwrite: true);
         var (text, isError) = f.CallTool("get_entrypoints", new JsonObject { ["target"] = "t" });
         Assert.True(isError);
         Assert.Contains("재분석이 필요", text);
         Assert.Contains("재분석이 필요", f.CallTool("list_targets", []).Text);
 
         // 결과가 없는 대상: data/<대상> 폴더도 만들지 않음
-        new TargetConfig { Name = "u", Root = other }.Save(Path.Combine(f.Root, "targets"), overwrite: true);
+        new TargetConfig { Name = "u", Root = other }.Save(Path.Combine(f.Root, "targets"), shouldOverwrite: true);
         f.CallTool("list_targets", []);
         Assert.False(Directory.Exists(Path.Combine(f.Root, "data", "u")));
     }
@@ -427,13 +428,13 @@ public class AiLinkTests
     [Fact]
     public void MCP_결과가_없으면_안내()
     {
-        using var f = new McpFixture(withResult: false);
+        using var f = new McpFixture(hasResult: false);
         Assert.Contains("분석 결과 없음", f.CallTool("list_targets", []).Text);
         Assert.True(f.CallTool("get_entrypoints", new JsonObject { ["target"] = "t" }).IsError);
     }
 
     [Fact]
-    public async Task MCP_stdio_한줄에_한메시지()
+    public async Task MCP_stdio_한줄에_한메시지Async()
     {
         using var f = new McpFixture();
         var input = new StringReader(

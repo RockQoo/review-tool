@@ -38,7 +38,7 @@ public sealed class JourneyNode
     public string SentHow { get; init; } = "";
     public string SenderProcess { get; init; } = "";
     // 같은 프로세스 안 호출 경로(코드 스택으로 연다). 첫 함수부터 보낸 함수(또는 도착 함수)까지.
-    public IReadOnlyList<string> Path { get; init; } = [];
+    public IReadOnlyList<string> PathIds { get; init; } = [];
 
     public List<JourneyNode> Children { get; } = [];
 }
@@ -64,70 +64,71 @@ public sealed class Journey
         public string Id => NodeId + "|" + (Site?.Channel ?? "") + "|" + Key;
     }
 
-    private readonly TraceGraph graph_;
-    private readonly TraceIndex index_;
-    private readonly ProcessMap processes_;
-    private readonly HashSet<string> cross_;
-    private readonly Dictionary<string, List<MessageSite>> receivesByNode_;
-    private readonly Dictionary<string, List<MessageSite>> sendsByNode_;
-    private readonly Dictionary<(string Channel, string Key), List<MessageSite>> sendsByKey_;
-    private readonly Dictionary<(string Channel, string Key), List<MessageSite>> receiversByKey_;
-    private readonly HashSet<string> entryNodes_;
-    private Int32 count_;
+    private readonly TraceGraph _graph;
+    private readonly TraceIndex _index;
+    private readonly ProcessMap _processes;
+    private readonly HashSet<string> _crossChannels;
+    private readonly Dictionary<string, List<MessageSite>> _nodeReceives;
+    private readonly Dictionary<string, List<MessageSite>> _nodeSends;
+    private readonly Dictionary<(string Channel, string Key), List<MessageSite>> _keySends;
+    private readonly Dictionary<(string Channel, string Key), List<MessageSite>> _keyReceivers;
+    private readonly HashSet<string> _entryNodes;
+    private Int32 _count;
 
     public Journey(TraceGraph graph, TraceIndex index)
     {
-        graph_ = graph;
-        index_ = index;
-        processes_ = new ProcessMap(graph);
-        cross_ = graph.Channels.Where(c => c.CrossProcess).Select(c => c.Name).ToHashSet();
+        _graph = graph;
+        _index = index;
+        _processes = new ProcessMap(graph);
+        _crossChannels = graph.Channels.Where(c => c.IsCrossProcess).Select(c => c.Name).ToHashSet();
         var messages =
-            graph.Messages.Where(m => cross_.Contains(m.Channel) && graph.Nodes.ContainsKey(m.NodeId)).ToList();
-        receivesByNode_ =
+            graph.Messages.Where(m => _crossChannels.Contains(m.Channel) && graph.Nodes.ContainsKey(m.NodeId)).ToList();
+        _nodeReceives =
             messages.Where(m => m.Role == MessageRole.Receive).GroupBy(m => m.NodeId)
-                .ToDictionary(g => g.Key, g => g.ToList());
-        sendsByNode_ =
+                .ToDictionary(nodeSites => nodeSites.Key, nodeSites => nodeSites.ToList());
+        _nodeSends =
             messages.Where(m => m.Role == MessageRole.Send).GroupBy(m => m.NodeId)
-                .ToDictionary(g => g.Key, g => g.ToList());
-        sendsByKey_ =
+                .ToDictionary(nodeSites => nodeSites.Key, nodeSites => nodeSites.ToList());
+        _keySends =
             messages.Where(m => m.Role == MessageRole.Send).GroupBy(m => (m.Channel, m.Key))
-                .ToDictionary(g => g.Key, g => g.ToList());
-        receiversByKey_ = messages.Where(m => m.Role == MessageRole.Receive).GroupBy(m => (m.Channel, m.Key))
-            .ToDictionary(g => g.Key, g => g.GroupBy(m => m.NodeId).Select(x => x.First()).ToList());
-        entryNodes_ = graph.EntryPoints.Select(e => e.NodeId).ToHashSet();
+                .ToDictionary(keySites => keySites.Key, keySites => keySites.ToList());
+        _keyReceivers = messages.Where(m => m.Role == MessageRole.Receive).GroupBy(m => (m.Channel, m.Key))
+            .ToDictionary(keySites => keySites.Key,
+                keySites => keySites.GroupBy(m => m.NodeId).Select(sameNodeSites => sameNodeSites.First()).ToList());
+        _entryNodes = graph.EntryPoints.Select(e => e.NodeId).ToHashSet();
     }
 
-    public ProcessMap Processes => processes_;
+    public ProcessMap Processes => _processes;
 
     // 진입점(함수) 하나의 여정
     public JourneyResult Build(string nodeId)
     {
-        count_ = 0;
+        _count = 0;
         var root = new Rp(nodeId, RootSite(nodeId));
         var up = BuildUp(root, null, [], 0, []);
         var down = BuildDown(root, null, [], 0, []);
-        return new JourneyResult(up, down, graph_.Channels.Count > 0, count_);
+        return new JourneyResult(up, down, _graph.Channels.Count > 0, _count);
     }
 
     // 진입점 자체로 받는 메시지(등록 줄). 없으면 함수 전체(이름 없음).
     private MessageSite? RootSite(string nodeId) =>
-        receivesByNode_.GetValueOrDefault(nodeId)?.FirstOrDefault(m => m.How == "등록");
+        _nodeReceives.GetValueOrDefault(nodeId)?.FirstOrDefault(m => m.How == "등록");
 
     // 진입점인데 실제로 부르는 곳이 없다(주소만 넘긴 등록은 부르는 것이 아님): 네트워크 수신 함수, main 등
     private bool IsRaw(string nodeId) =>
-        entryNodes_.Contains(nodeId) && !(index_.Callers.GetValueOrDefault(nodeId) ?? []).Any(c => Calls(c, nodeId));
+        _entryNodes.Contains(nodeId) && !(_index.Callers.GetValueOrDefault(nodeId) ?? []).Any(c => HasCall(c, nodeId));
 
-    private bool IsStation(string nodeId) => receivesByNode_.ContainsKey(nodeId) || IsRaw(nodeId);
+    private bool IsStation(string nodeId) => _nodeReceives.ContainsKey(nodeId) || IsRaw(nodeId);
 
     // 이 함수가 line 줄을 지날 때 받은 메시지: 그 줄 앞의 가장 가까운 case, 없으면 등록, 없으면 이름 없음
     private MessageSite? SiteAt(string nodeId, Int32 line)
     {
-        var sites = receivesByNode_.GetValueOrDefault(nodeId);
+        var sites = _nodeReceives.GetValueOrDefault(nodeId);
         if (sites is null)
         {
             return null;
         }
-        var file = graph_.Nodes[nodeId].File;
+        var file = _graph.Nodes[nodeId].File;
         var cases = sites.Where(s => s.How == "case" && s.Site.File == file).ToList();
         return cases.Where(s => s.Site.Line <= line).MaxBy(s => s.Site.Line)
                ?? sites.FirstOrDefault(s => s.How == "등록")
@@ -141,63 +142,64 @@ public sealed class Journey
         {
             return null;
         }
-        var next = receivesByNode_[rp.NodeId].Where(s => s.How == "case" && s.Site.File == site.Site.File &&
+        var next = _nodeReceives[rp.NodeId].Where(s => s.How == "case" && s.Site.File == site.Site.File &&
                                                     s.Site.Line > site.Site.Line)
             .Select(s => s.Site.Line).DefaultIfEmpty(Int32.MaxValue).Min();
         return (site.Site.Line, next - 1);
     }
 
     private Int32 FirstCallLine(string from, string to) =>
-        index_.CallLines(from, to).DefaultIfEmpty(Int32.MaxValue).First();
+        _index.CallLines(from, to).DefaultIfEmpty(Int32.MaxValue).First();
 
     // start 를 부르는 쪽으로 올라가며 처음 만나는 받는 곳들(그 위로는 다른 메시지의 처리라 멈춘다)
     private List<(Rp Rp, List<string> Path)> Above(string start)
     {
-        var next = new Dictionary<string, string?> { [start] = null };
-        var queue = new Queue<string>([start]);
-        var result = new List<(Rp, List<string>)>();
-        while (queue.Count > 0)
+        var nextIds = new Dictionary<string, string?> { [start] = null };
+        var pendingIds = new Queue<string>([start]);
+        var reachedPaths = new List<(Rp, List<string>)>();
+        while (pendingIds.Count > 0)
         {
-            var id = queue.Dequeue();
+            var id = pendingIds.Dequeue();
             if (id != start && IsStation(id))
             {
-                var path = new List<string>();
-                for (var cur = id; cur is not null; cur = next[cur])
+                var pathIds = new List<string>();
+                for (var cur = id; cur is not null; cur = nextIds[cur])
                 {
-                    path.Add(cur);
+                    pathIds.Add(cur);
                 }
                 // 여러 case 에서 같은 함수를 부르면 case 마다 따로(각각 다른 메시지로 들어온 길이다)
-                foreach (var site in index_.CallLines(id, path[1]).Select(l => SiteAt(id, l)).DistinctBy(s => s?.Key))
+                foreach (var site in _index.CallLines(id, pathIds[1]).Select(l => SiteAt(id, l))
+                                           .DistinctBy(s => s?.Key))
                 {
-                    result.Add((new Rp(id, site), path));
+                    reachedPaths.Add((new Rp(id, site), pathIds));
                 }
                 continue;
             }
-            foreach (var caller in index_.Callers.GetValueOrDefault(id) ?? [])
+            foreach (var caller in _index.Callers.GetValueOrDefault(id) ?? [])
             {
-                if (Calls(caller, id) && next.TryAdd(caller, id))
+                if (HasCall(caller, id) && nextIds.TryAdd(caller, id))
                 {
-                    queue.Enqueue(caller);
+                    pendingIds.Enqueue(caller);
                 }
             }
         }
-        return result;
+        return reachedPaths;
     }
 
     // 함수 주소만 넘긴 선(핸들러 등록)은 실행 흐름이 아니라 따라가지 않는다. 판정은 선마다 한 번만.
-    private readonly Dictionary<(string, string), bool> calls_ = [];
+    private readonly Dictionary<(string, string), bool> _knownCalls = [];
 
-    private bool Calls(string from, string to)
+    private bool HasCall(string from, string to)
     {
-        if (calls_.Count == 0)
+        if (_knownCalls.Count == 0)
         {
-            foreach (var e in graph_.Edges)
+            foreach (var e in _graph.Edges)
             {
-                var real = !TraceQueries.IsAddressOnly(graph_, e);
-                calls_[(e.From, e.To)] = calls_.GetValueOrDefault((e.From, e.To)) || real;
+                var isReal = !TraceQueries.IsAddressOnly(_graph, e);
+                _knownCalls[(e.From, e.To)] = _knownCalls.GetValueOrDefault((e.From, e.To)) || isReal;
             }
         }
-        return calls_.GetValueOrDefault((from, to));
+        return _knownCalls.GetValueOrDefault((from, to));
     }
 
     private List<(Rp Rp, List<string> Path)> AboveOrSelf(string nodeId, Int32 line) =>
@@ -207,37 +209,37 @@ public sealed class Journey
     private (List<string> Order, Dictionary<string, string?> Parent) Reach(Rp rp)
     {
         var range = CaseRange(rp);
-        var parent = new Dictionary<string, string?> { [rp.NodeId] = null };
-        var order = new List<string>();
-        var queue = new Queue<string>([rp.NodeId]);
-        while (queue.Count > 0)
+        var parents = new Dictionary<string, string?> { [rp.NodeId] = null };
+        var orderedIds = new List<string>();
+        var pendingIds = new Queue<string>([rp.NodeId]);
+        while (pendingIds.Count > 0)
         {
-            var id = queue.Dequeue();
-            order.Add(id);
-            foreach (var e in index_.ChildrenOf(id))
+            var id = pendingIds.Dequeue();
+            orderedIds.Add(id);
+            foreach (var e in _index.ChildrenOf(id))
             {
                 if (id == rp.NodeId && range is { } r && !e.CallSites.Any(s => s.Line >= r.From && s.Line <= r.To))
                 {
                     continue;
                 }
-                if (!parent.ContainsKey(e.To) && Calls(id, e.To) && parent.TryAdd(e.To, id))
+                if (!parents.ContainsKey(e.To) && HasCall(id, e.To) && parents.TryAdd(e.To, id))
                 {
-                    queue.Enqueue(e.To);
+                    pendingIds.Enqueue(e.To);
                 }
             }
         }
-        return (order, parent);
+        return (orderedIds, parents);
     }
 
-    private static List<string> PathTo(Dictionary<string, string?> parent, string id)
+    private static List<string> PathTo(Dictionary<string, string?> parents, string id)
     {
-        var path = new List<string>();
-        for (var cur = id; cur is not null; cur = parent[cur])
+        var pathIds = new List<string>();
+        for (var cur = id; cur is not null; cur = parents[cur])
         {
-            path.Add(cur);
+            pathIds.Add(cur);
         }
-        path.Reverse();
-        return path;
+        pathIds.Reverse();
+        return pathIds;
     }
 
     private JourneyNode Station(Rp rp, LinkInfo? info) => new()
@@ -246,43 +248,43 @@ public sealed class Journey
         Key = rp.Key,
         Channel = rp.Site?.Channel ?? "",
         NodeId = rp.NodeId,
-        Process = processes_.Of(rp.NodeId),
+        Process = _processes.Of(rp.NodeId),
         ReceivedAt = rp.Site?.Site,
         ReceivedHow = rp.Site?.How ?? "",
         LinkKey = info?.Key ?? "",
         SenderId = info?.Sender?.NodeId,
         SentAt = info?.Sender?.Site,
         SentHow = info?.Sender?.How ?? "",
-        SenderProcess = info?.Sender is { } s ? processes_.Of(s.NodeId) : "",
-        Path = info?.Path ?? [],
+        SenderProcess = info?.Sender is { } s ? _processes.Of(s.NodeId) : "",
+        PathIds = info?.PathIds ?? [],
     };
 
-    private sealed record LinkInfo(string Key, MessageSite? Sender, IReadOnlyList<string> Path);
+    private sealed record LinkInfo(string Key, MessageSite? Sender, IReadOnlyList<string> PathIds);
 
     private JourneyNode Marker(JourneyKind kind, Rp? rp, LinkInfo? info) => CountMarker(new()
     {
         Kind = kind,
         Key = rp?.Key ?? "",
         NodeId = rp?.NodeId ?? info?.Sender?.NodeId ?? "",
-        Process = rp is not null ? processes_.Of(rp.NodeId) : "",
+        Process = rp is not null ? _processes.Of(rp.NodeId) : "",
         LinkKey = info?.Key ?? "",
         SenderId = info?.Sender?.NodeId,
         SentAt = info?.Sender?.Site,
         SentHow = info?.Sender?.How ?? "",
-        SenderProcess = info?.Sender is { } s ? processes_.Of(s.NodeId) : "",
-        Path = info?.Path ?? [],
+        SenderProcess = info?.Sender is { } s ? _processes.Of(s.NodeId) : "",
+        PathIds = info?.PathIds ?? [],
     });
 
     private JourneyNode CountMarker(JourneyNode marker)
     {
-        count_++;
+        _count++;
         return marker;
     }
 
     // 자식 하나를 더한다. 전체 상한을 넘었으면 "자름" 하나만 남기고 false(형제 탐색을 멈춘다).
     private bool Add(JourneyNode parent, Func<JourneyNode> make)
     {
-        if (count_ >= MaxNodes)
+        if (_count >= MaxNodes)
         {
             if (parent.Children.LastOrDefault()?.Kind != JourneyKind.Cut)
             {
@@ -294,31 +296,32 @@ public sealed class Journey
         return true;
     }
 
-    private JourneyNode BuildUp(Rp rp, LinkInfo? info, HashSet<string> onPath, Int32 depth, HashSet<string> expanded)
+    private JourneyNode BuildUp(Rp rp, LinkInfo? info, HashSet<string> onPathIds, Int32 depth,
+                                HashSet<string> expandedIds)
     {
-        count_++;
+        _count++;
         var station = Station(rp, info);
-        if (!expanded.Add(rp.Id))
+        if (!expandedIds.Add(rp.Id))
         {
             return Marker(JourneyKind.Repeat, rp, info);
         }
-        if (depth >= MaxDepth || count_ >= MaxNodes)
+        if (depth >= MaxDepth || _count >= MaxNodes)
         {
             station.Children.Add(Marker(JourneyKind.Cut, null, null));
             return station;
         }
         // 1) 이 이름을 직접 보낸 곳(클라이언트 도구·다른 프로세스)
         var senders = rp.Site is { Key.Length: > 0 } site
-            ? sendsByKey_.GetValueOrDefault((site.Channel, site.Key)) ?? []
+            ? _keySends.GetValueOrDefault((site.Channel, site.Key)) ?? []
             : [];
-        foreach (var s in senders.GroupBy(s => s.NodeId).Select(g => g.First()).Take(12))
+        foreach (var s in senders.GroupBy(s => s.NodeId).Select(nodeSenders => nodeSenders.First()).Take(12))
         {
-            foreach (var (p, path) in AboveOrSelf(s.NodeId, s.Site.Line))
+            foreach (var (p, pathIds) in AboveOrSelf(s.NodeId, s.Site.Line))
             {
-                var childInfo = new LinkInfo(rp.Key, s, path);
-                if (!Add(station, () => onPath.Contains(p.Id)
+                var childInfo = new LinkInfo(rp.Key, s, pathIds);
+                if (!Add(station, () => onPathIds.Contains(p.Id)
                         ? Marker(JourneyKind.Repeat, p, childInfo)
-                        : BuildUp(p, childInfo, [.. onPath, rp.Id], depth + 1, expanded)))
+                        : BuildUp(p, childInfo, [.. onPathIds, rp.Id], depth + 1, expandedIds)))
                 {
                     return station;
                 }
@@ -326,16 +329,16 @@ public sealed class Journey
         }
         // 2) 같은 프로세스에서 이 함수를 부르는 받는 곳(중계 봉투를 연 곳 등). 보낸 곳이 따로 있으면
         //    이름 있는 받는 곳만(이름 없는 네트워크 수신 함수까지 늘어놓으면 같은 길이 두 번 보인다).
-        foreach (var (p, path) in Above(rp.NodeId))
+        foreach (var (p, pathIds) in Above(rp.NodeId))
         {
             if (senders.Count > 0 && p.Key.Length == 0)
             {
                 continue;
             }
-            var childInfo = new LinkInfo("", null, path);
-            if (!Add(station, () => onPath.Contains(p.Id)
+            var childInfo = new LinkInfo("", null, pathIds);
+            if (!Add(station, () => onPathIds.Contains(p.Id)
                     ? Marker(JourneyKind.Repeat, p, childInfo)
-                    : BuildUp(p, childInfo, [.. onPath, rp.Id], depth + 1, expanded)))
+                    : BuildUp(p, childInfo, [.. onPathIds, rp.Id], depth + 1, expandedIds)))
             {
                 return station;
             }
@@ -347,25 +350,26 @@ public sealed class Journey
         return station;
     }
 
-    private JourneyNode BuildDown(Rp rp, LinkInfo? info, HashSet<string> onPath, Int32 depth, HashSet<string> expanded)
+    private JourneyNode BuildDown(Rp rp, LinkInfo? info, HashSet<string> onPathIds, Int32 depth,
+                                  HashSet<string> expandedIds)
     {
-        count_++;
+        _count++;
         var station = Station(rp, info);
-        if (!expanded.Add(rp.Id))
+        if (!expandedIds.Add(rp.Id))
         {
             return Marker(JourneyKind.Repeat, rp, info);
         }
-        if (depth >= MaxDepth || count_ >= MaxNodes)
+        if (depth >= MaxDepth || _count >= MaxNodes)
         {
             station.Children.Add(Marker(JourneyKind.Cut, null, null));
             return station;
         }
-        var (order, parent) = Reach(rp);
+        var (orderedIds, parents) = Reach(rp);
         var range = CaseRange(rp);
         var sends = new List<MessageSite>();
-        foreach (var id in order)
+        foreach (var id in orderedIds)
         {
-            foreach (var s in sendsByNode_.GetValueOrDefault(id) ?? [])
+            foreach (var s in _nodeSends.GetValueOrDefault(id) ?? [])
             {
                 if (id == rp.NodeId && range is { } r && (s.Site.Line < r.From || s.Site.Line > r.To))
                 {
@@ -379,9 +383,9 @@ public sealed class Journey
         }
         foreach (var s in sends.Take(30))
         {
-            var path = PathTo(parent, s.NodeId);
-            var childInfo = new LinkInfo(s.Key, s, path);
-            var receivers = receiversByKey_.GetValueOrDefault((s.Channel, s.Key)) ?? [];
+            var pathIds = PathTo(parents, s.NodeId);
+            var childInfo = new LinkInfo(s.Key, s, pathIds);
+            var receivers = _keyReceivers.GetValueOrDefault((s.Channel, s.Key)) ?? [];
             if (receivers.Count == 0)
             {
                 if (!Add(station, () => Marker(JourneyKind.Exit, null, childInfo)))
@@ -393,9 +397,9 @@ public sealed class Journey
             foreach (var r in receivers)
             {
                 var next = new Rp(r.NodeId, r);
-                if (!Add(station, () => onPath.Contains(next.Id)
+                if (!Add(station, () => onPathIds.Contains(next.Id)
                         ? Marker(JourneyKind.Repeat, next, childInfo)
-                        : BuildDown(next, childInfo, [.. onPath, rp.Id], depth + 1, expanded)))
+                        : BuildDown(next, childInfo, [.. onPathIds, rp.Id], depth + 1, expandedIds)))
                 {
                     return station;
                 }
@@ -408,7 +412,7 @@ public sealed class Journey
 
     public string StationText(JourneyNode n)
     {
-        var name = graph_.Nodes.TryGetValue(n.NodeId, out var node) ? node.Name : n.NodeId;
+        var name = _graph.Nodes.TryGetValue(n.NodeId, out var node) ? node.Name : n.NodeId;
         var where = n.ReceivedAt is { } at ? $" ({at}{(n.ReceivedHow.Length > 0 ? ", " + n.ReceivedHow : "")})" : "";
         var what = n.Key.Length > 0 ? $"{n.Key} 받음" : IsRaw(n.NodeId) ? "이름 없는 진입점(네트워크 수신 함수·main 등)" : "함수 전체";
         return $"{Proc(n.Process)}{name} — {what}{where}";
@@ -418,18 +422,17 @@ public sealed class Journey
     {
         if (n.SenderId is null)
         {
-            return n.Path.Count > 1 ? $"안쪽 호출로 이어짐: {PathText(n.Path)}" : "";
+            return n.PathIds.Count > 1 ? $"안쪽 호출로 이어짐: {PathText(n.PathIds)}" : "";
         }
-        var sender = graph_.Nodes.TryGetValue(n.SenderId, out var s) ? s.Name : n.SenderId;
+        var sender = _graph.Nodes.TryGetValue(n.SenderId, out var s) ? s.Name : n.SenderId;
         var how = n.SentHow == "변수 타입" ? ", 변수 타입으로 추정" : "";
         return $"{Proc(n.SenderProcess)}{sender} 가 {n.LinkKey} 를 보냄 ({n.SentAt}{how})";
     }
 
-    public string PathText(IReadOnlyList<string> path) =>
-        string.Join(" → ",
-                    path.Select(id => graph_.Nodes.TryGetValue(id, out var x) ? TraceQueries.ShortName(x.Name) : "?"));
+    public string PathText(IReadOnlyList<string> pathIds) => string.Join(" → ",
+        pathIds.Select(id => _graph.Nodes.TryGetValue(id, out var x) ? TraceQueries.ShortName(x.Name) : "?"));
 
-    private string Proc(string process) => processes_.Names.Count == 0 ? "" : $"[{ProcessMap.Display(process)}] ";
+    private string Proc(string process) => _processes.Names.Count == 0 ? "" : $"[{ProcessMap.Display(process)}] ";
 
     public static string OriginText(JourneyNode n) => n.Key.Length > 0
         ? $"{n.Key} 를 보내는 곳을 분석한 함수 안에서 찾지 못함 (클라이언트·툴·다른 저장소이거나 흐름 밖 함수)"
@@ -437,7 +440,7 @@ public sealed class Journey
 
     public string ExitText(JourneyNode n)
     {
-        var sender = n.SenderId is not null && graph_.Nodes.TryGetValue(n.SenderId, out var s) ? s.Name : "?";
+        var sender = n.SenderId is not null && _graph.Nodes.TryGetValue(n.SenderId, out var s) ? s.Name : "?";
         return $"{Proc(n.SenderProcess)}{sender} 가 {n.LinkKey} 를 보냄 ({n.SentAt}) → 받는 곳을 찾지 못함 (클라이언트 등 분석 범위 밖)";
     }
 
@@ -452,9 +455,9 @@ public sealed class Journey
             return sb.ToString();
         }
         sb.Append("## 여기까지 오는 길 (아래로 갈수록 앞 단계)\n\n");
-        Write(sb, result.Upstream, 0, up: true);
+        Write(sb, result.Upstream, 0, isUpward: true);
         sb.Append("\n## 여기서 나가는 길\n\n");
-        Write(sb, result.Downstream, 0, up: false);
+        Write(sb, result.Downstream, 0, isUpward: false);
         sb.Append("\n## 이 결과가 보여 주지 못하는 것\n\n");
         foreach (var l in Limits)
         {
@@ -463,7 +466,7 @@ public sealed class Journey
         return sb.ToString();
     }
 
-    private void Write(StringBuilder sb, JourneyNode n, Int32 depth, bool up)
+    private void Write(StringBuilder sb, JourneyNode n, Int32 depth, bool isUpward)
     {
         var pad = new string(' ', depth * 2);
         switch (n.Kind)
@@ -472,7 +475,7 @@ public sealed class Journey
                 sb.Append(pad).Append("- ").Append(StationText(n)).Append('\n');
                 if (LinkText(n) is { Length: > 0 } link)
                 {
-                    sb.Append(pad).Append("  ").Append(up ? "↑ " : "↓ ").Append(link).Append('\n');
+                    sb.Append(pad).Append("  ").Append(isUpward ? "↑ " : "↓ ").Append(link).Append('\n');
                 }
                 break;
             case JourneyKind.Origin:
@@ -490,7 +493,7 @@ public sealed class Journey
         }
         foreach (var c in n.Children)
         {
-            Write(sb, c, depth + 1, up);
+            Write(sb, c, depth + 1, isUpward);
         }
     }
 }

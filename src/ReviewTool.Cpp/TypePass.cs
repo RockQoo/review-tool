@@ -20,18 +20,18 @@ internal static partial class TypePass
                                                   CancellationToken ct)
     {
         graph.Types.Clear();
-        var wanted = graph.Nodes.Values.Select(SystemMap.ClassOf)
+        var wantedClasses = graph.Nodes.Values.Select(SystemMap.ClassOf)
             .Where(c => c.Length > 0 && !c.StartsWith('['))
             .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
-        var queue = new Queue<string>(wanted);
-        var done = new HashSet<string>(StringComparer.Ordinal);
-        var located = new List<(string Name, string Path, string Rel, Int32 Line0, string Kind)>();
+        var pendingClasses = new Queue<string>(wantedClasses);
+        var doneClasses = new HashSet<string>(StringComparer.Ordinal);
+        var locatedClasses = new List<(string Name, string Path, string Rel, Int32 Line0, string Kind)>();
         var missing = 0;
-        while (queue.Count > 0 && located.Count < MaxTypes)
+        while (pendingClasses.Count > 0 && locatedClasses.Count < MaxTypes)
         {
             ct.ThrowIfCancellationRequested();
-            var name = queue.Dequeue();
-            if (!done.Add(name))
+            var name = pendingClasses.Dequeue();
+            if (!doneClasses.Add(name))
             {
                 continue;
             }
@@ -41,30 +41,30 @@ internal static partial class TypePass
                 missing++;
                 continue;
             }
-            located.Add((name, found.Value.Path, found.Value.Rel, found.Value.Line0, found.Value.Kind));
+            locatedClasses.Add((name, found.Value.Path, found.Value.Rel, found.Value.Line0, found.Value.Kind));
             // 부모도 그린다(분석 범위 안에 있으면). 부모 이름은 짧은 이름이라 같은 이름공간을 먼저 본다.
             foreach (var b in Bases(readLines(found.Value.Path), found.Value.Line0, name.Split("::")[^1]))
             {
                 var ns = name.Contains("::") ? name[..name.LastIndexOf("::", StringComparison.Ordinal)] : "";
                 var candidate = ns.Length > 0 && !b.Contains("::") ? ns + "::" + b : b;
-                if (!done.Contains(candidate) && !done.Contains(b))
+                if (!doneClasses.Contains(candidate) && !doneClasses.Contains(b))
                 {
-                    queue.Enqueue(candidate);
+                    pendingClasses.Enqueue(candidate);
                 }
             }
         }
 
         // 파일마다 한 번 열어 심볼을 받는다
-        foreach (var byFile in located.GroupBy(l => l.Path, StringComparer.OrdinalIgnoreCase))
+        foreach (var fileClasses in locatedClasses.GroupBy(l => l.Path, StringComparer.OrdinalIgnoreCase))
         {
             ct.ThrowIfCancellationRequested();
             JsonArray symbols;
             try
             {
-                await session.OpenAsync(byFile.Key, ct);
+                await session.OpenAsync(fileClasses.Key, ct);
                 symbols = await session.RawRequestAsync("textDocument/documentSymbol", new JsonObject
                 {
-                    ["textDocument"] = new JsonObject { ["uri"] = PathUri.ToUri(byFile.Key) },
+                    ["textDocument"] = new JsonObject { ["uri"] = PathUri.ToUri(fileClasses.Key) },
                 }, ct) as JsonArray ?? [];
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -73,10 +73,10 @@ internal static partial class TypePass
             }
             finally
             {
-                await session.CloseAsync(byFile.Key, ct);
+                await session.CloseAsync(fileClasses.Key, ct);
             }
-            var lines = readLines(byFile.Key);
-            foreach (var (name, _, rel, line0, kind) in byFile)
+            var lines = readLines(fileClasses.Key);
+            foreach (var (name, _, rel, line0, kind) in fileClasses)
             {
                 var shortName = name.Split("::")[^1];
                 var symbol = FindSymbol(symbols, shortName, line0);

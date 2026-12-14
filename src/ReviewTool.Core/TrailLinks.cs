@@ -34,17 +34,17 @@ public static class TrailLinks
                                                Func<string, string[]> readLines)
     {
         var targets = new List<DefinitionTarget>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         void Add(DefinitionTarget t)
         {
-            if (seen.Add(t.External ? t.Key : $"{t.File}:{t.StartLine}"))
+            if (seenKeys.Add(t.IsExternal ? t.Key : $"{t.File}:{t.StartLine}"))
             {
                 targets.Add(t);
             }
         }
         foreach (var t in result.Targets)
         {
-            if (graph is not null && !t.External &&
+            if (graph is not null && !t.IsExternal &&
                 GraphNodeOf(graph, t.Name, "", t.File, t.StartLine) is { } same && same.StartLine == t.StartLine)
             {
                 t.Name = same.Name;
@@ -57,7 +57,7 @@ public static class TrailLinks
         }
 
         // 가상 함수(선언만 있는 메서드)의 구현 후보(분석기 추정)
-        foreach (var t in result.Targets.Where(t => !t.External &&
+        foreach (var t in result.Targets.Where(t => !t.IsExternal &&
                                                t.Kind is DefinitionKind.Method or DefinitionKind.Function).ToList())
         {
             var node = GraphNodeOf(graph, t.Name, t.Signature, t.File, t.StartLine);
@@ -66,7 +66,7 @@ public static class TrailLinks
                 if (FromSource(impl.Name, impl.File, impl.Line, root, finder, readLines) is { } it)
                 {
                     it.Via = "구현 후보(추정)";
-                    it.Guess = true;
+                    it.IsGuess = true;
                     Add(it);
                 }
             }
@@ -83,7 +83,7 @@ public static class TrailLinks
                 {
                     var t = TrailSource.FromNode(handler);
                     t.Via = $"{TraceQueries.ResolutionText(e.Resolution)}(추정)";
-                    t.Guess = true;
+                    t.IsGuess = true;
                     Add(t);
                 }
             }

@@ -34,7 +34,7 @@ public static class CSharpTargetDetector
     public static MessageChannel DefaultPacket() => new()
     {
         Name = "패킷",
-        CrossProcess = true,
+        IsCrossProcess = true,
         Send = @"\bSend\w*\s*(?:<[^>()]*>)?\s*\(",
         Key = @"\b(?:PacketId|PacketType|Opcode|MsgId|ProtocolId)\.(?<key>\w+)" +
             @"|\bnew\s+(?<key>[A-Z][A-Za-z0-9]?2[A-Z]\w+)\b",
@@ -43,23 +43,23 @@ public static class CSharpTargetDetector
     };
 
     // C++ 소스가 없고 .csproj 나 .cs 가 있으면 C# 으로 본다
-    public static bool LooksLikeCSharp(string folder)
+    public static bool IsCSharpFolder(string folder)
     {
         var root = Path.GetFullPath(folder);
         if (!Directory.Exists(root))
         {
             return false;
         }
-        var cs = false;
+        var hasCSharp = false;
         foreach (var f in SourceFiles.Enumerate(root, _ => true, maxDepth: 6).Take(20000))
         {
             if (SourceFiles.IsCode(f) || f.EndsWith(".vcxproj", StringComparison.OrdinalIgnoreCase))
             {
                 return false;
             }
-            cs |= f.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) || CSharpTraceAnalyzer.IsSource(f);
+            hasCSharp |= f.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) || CSharpTraceAnalyzer.IsSource(f);
         }
-        return cs;
+        return hasCSharp;
     }
 
     private static bool HasTopLevelStatements(string file)
@@ -91,7 +91,7 @@ public static class CSharpTargetDetector
             Language = "csharp",
             HideCallees = [@"(^|::)ILogger\w*::", @"(^|::)Log\w*$", @"^Microsoft::Extensions::Logging::"],
             Channels = [DefaultPacket()],
-            Exclude = ["**/bin/**", "**/obj/**", "**/*.Designer.cs"],
+            ExcludePatterns = ["**/bin/**", "**/obj/**", "**/*.Designer.cs"],
         };
         var tests = SourceFiles.Directories(root, maxDepth: 3)
             .Select(d => Path.GetRelativePath(root, d).Replace('\\', '/'))
@@ -100,7 +100,7 @@ public static class CSharpTargetDetector
             .ToList();
         foreach (var t in tests)
         {
-            config.Exclude.Add(t + "/**");
+            config.ExcludePatterns.Add(t + "/**");
         }
         if (tests.Count > 0)
         {
@@ -108,8 +108,8 @@ public static class CSharpTargetDetector
         }
         notes.Add("C# 은 Roslyn 으로 .cs 파일만 해석합니다(빌드·NuGet 복원 없음). 패키지 안의 형식은 \"외부\"로 보입니다.");
 
-        var filter = GlobMatcher.Build(config.Include, config.Exclude);
-        var files = SourceFiles.Enumerate(root, CSharpTraceAnalyzer.IsSource, config.Exclude)
+        var filter = GlobMatcher.Build(config.IncludePatterns, config.ExcludePatterns);
+        var files = SourceFiles.Enumerate(root, CSharpTraceAnalyzer.IsSource, config.ExcludePatterns)
             .Where(f => filter(Path.GetRelativePath(root, f).Replace('\\', '/')))
             .ToList();
         if (files.Count == 0)
@@ -119,38 +119,40 @@ public static class CSharpTargetDetector
 
         var rules = Presets.Select(p => p.ToRule()).ToList();
         var probe = new TargetConfig { Root = root, EntryPoints = rules, Channels = [] };
-        var all = CSharpTraceAnalyzer.FindEntryPoints(probe, files);
-        var detected = new List<DetectedPreset>();
+        var candidates = CSharpTraceAnalyzer.FindEntryPoints(probe, files);
+        var presets = new List<DetectedPreset>();
         for (var i = 0; i < Presets.Length; i++)
         {
-            var found = all.Where(f => ReferenceEquals(f.Rule, rules[i])).ToList();
+            var matches = candidates.Where(f => ReferenceEquals(f.Rule, rules[i])).ToList();
             var samples =
-                found.Select(f => f.ClassName is null ? f.Method : $"{f.ClassName}.{f.Method}").Distinct().Take(4)
+                matches.Select(f => f.ClassName is null ? f.Method : $"{f.ClassName}.{f.Method}").Distinct().Take(4)
                     .ToList();
-            var count = found.Select(f => (f.ClassName, f.Method)).Distinct().Count();
+            var count = matches.Select(f => (f.ClassName, f.Method)).Distinct().Count();
             if (Presets[i].Name == CSharpTraceAnalyzer.StartRule)
             {
                 // 최상위 문(top-level statements) 파일도 시작 지점이다(정규식으로는 못 찾아 구문으로 센다)
-                var topLevel =
+                var topLevelFiles =
                     files.Where(HasTopLevelStatements).Select(f => Path.GetRelativePath(root, f).Replace('\\', '/'))
                         .ToList();
-                count += topLevel.Count;
-                samples.AddRange(topLevel.Take(4 - Math.Min(4, samples.Count)).Select(f => $"최상위 문({f})"));
+                count += topLevelFiles.Count;
+                samples.AddRange(topLevelFiles.Take(4 - Math.Min(4, samples.Count)).Select(f => $"최상위 문({f})"));
             }
-            detected.Add(new DetectedPreset(Presets[i], count, samples));
+            presets.Add(new DetectedPreset(Presets[i], count, samples));
         }
-        var specific = detected.Take(3).Where(d => d.Matches > 0).ToList();
-        var chosen = specific.Count > 0 ? specific : detected.Skip(3).Take(1).Where(d => d.Matches > 0).ToList();
-        chosen.AddRange(detected.Skip(4).Where(d => d.Matches > 0));
-        foreach (var d in detected)
+        var specificPresets = presets.Take(3).Where(d => d.Matches > 0).ToList();
+        var chosenPresets = specificPresets.Count > 0
+            ? specificPresets
+            : presets.Skip(3).Take(1).Where(d => d.Matches > 0).ToList();
+        chosenPresets.AddRange(presets.Skip(4).Where(d => d.Matches > 0));
+        foreach (var d in presets)
         {
-            d.Enabled = chosen.Contains(d);
+            d.IsEnabled = chosenPresets.Contains(d);
         }
-        config.EntryPoints = chosen.Select(d => d.Preset.ToRule()).ToList();
-        if (chosen.Count == 0)
+        config.EntryPoints = chosenPresets.Select(d => d.Preset.ToRule()).ToList();
+        if (chosenPresets.Count == 0)
         {
             notes.Add("진입점 모양을 찾지 못했습니다. targets/<이름>.json 의 entryPoints 에 정규식을 직접 적어야 합니다(`(?<method>..)` 필수).");
         }
-        return new TargetSuggestion(config, detected, notes, files.Count);
+        return new TargetSuggestion(config, presets, notes, files.Count);
     }
 }

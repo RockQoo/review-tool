@@ -10,7 +10,7 @@ public interface IDefinitionResolver : ISourceSpanFinder, IAsyncDisposable
                                         CancellationToken cancellationToken);
 
     // 언어 서버·컴파일이 준비됐는지. false 면 첫 요청이 시작부터 하므로 오래 걸린다(화면이 그렇게 알린다).
-    bool Ready { get; }
+    bool IsReady { get; }
 }
 
 // 소스 텍스트만으로 이름 위치의 본문(또는 선언) 범위를 찾는다. 언어 서버를 띄우지 않는다.
@@ -51,7 +51,7 @@ public sealed class DefinitionTarget
     public string Name { get; set; } = "";
     public DefinitionKind Kind { get; set; }
     // 분석 범위 밖(표준 라이브러리·SDK 헤더·메타데이터)
-    public bool External { get; set; }
+    public bool IsExternal { get; set; }
     // 범위 안: 루트 기준 상대 경로, 밖: 절대 경로(또는 어셈블리 이름)
     public string File { get; set; } = "";
     // 이름 위치(1부터). 모르면 0
@@ -68,12 +68,12 @@ public sealed class DefinitionTarget
     // 어떻게 찾았나: "정의", "구현", "후보", 그리고 분석 결과의 추정 연결("등록 연결(추정)" 등). 후보 목록에 보인다.
     public string Via { get; set; } = "";
     // 소스 텍스트로 추정한 연결(확실하지 않음)
-    public bool Guess { get; set; }
+    public bool IsGuess { get; set; }
 
     public string ShortName => TrailText.LastSegment(Name);
 
     // 같은 정의인지(후보 목록 중복 제거, 같은 위치에 같은 것을 다시 붙이지 않기)
-    public string Key => External ? $"ext:{Name}|{File}" : $"{File}:{StartLine}|{Name}";
+    public string Key => IsExternal ? $"ext:{Name}|{File}" : $"{File}:{StartLine}|{Name}";
 }
 
 public sealed record DefinitionResult(DefinitionStatus Status, IReadOnlyList<DefinitionTarget> Targets,
@@ -124,7 +124,7 @@ public static class TrailSource
                 NodeKind.Constructor => DefinitionKind.Constructor,
                 _ => DefinitionKind.Function,
             },
-            External = node.Kind == NodeKind.External,
+            IsExternal = node.Kind == NodeKind.External,
             File = node.File,
             StartLine = node.StartLine,
             EndLine = node.EndLine,
@@ -135,8 +135,8 @@ public static class TrailSource
                 : CodeFingerprint.Body(node.Code),
             Via = "분석 결과",
         };
-        var code = node.Code.Split('\n');
-        var (line, col) = TrailText.FindName(code, TrailText.LastSegment(node.Name));
+        var codeLines = node.Code.Split('\n');
+        var (line, col) = TrailText.FindName(codeLines, TrailText.LastSegment(node.Name));
         target.NameLine = line > 0 ? node.StartLine + line - 1 : node.StartLine;
         target.NameColumn = Math.Max(0, col);
         return target;

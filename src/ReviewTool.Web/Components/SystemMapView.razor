@@ -376,8 +376,8 @@
     // 진입점에서 이 함수까지(가장 짧은 경로). 진입점에서 닿지 않으면 함수만.
     private Task OpenFunction(string nodeId)
     {
-        var hit = ImpactAnalyzer.Analyze(Graph, nodeId).Entries.OrderBy(e => e.Path.Count).FirstOrDefault();
-        return OnOpen.InvokeAsync(hit is not null ? hit.Path : [nodeId]);
+        var hit = ImpactAnalyzer.Analyze(Graph, nodeId).Entries.OrderBy(e => e.PathIds.Count).FirstOrDefault();
+        return OnOpen.InvokeAsync(hit is not null ? hit.PathIds : [nodeId]);
     }
 
     public async ValueTask DisposeAsync()

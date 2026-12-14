@@ -70,12 +70,12 @@ public static class AiStreamParser
                     break;
                 }
                 var itemType = Str(item, "type");
-                var completed = Str(root, "type") == "item.completed";
-                if (completed && itemType == "agent_message")
+                var isCompleted = Str(root, "type") == "item.completed";
+                if (isCompleted && itemType == "agent_message")
                 {
                     yield return new AiEvent(AiEventKind.Text, Str(item, "text") + "\n\n");
                 }
-                else if (!completed && itemType == "command_execution")
+                else if (!isCompleted && itemType == "command_execution")
                 {
                     yield return new AiEvent(AiEventKind.Tool, "명령: " + Str(item, "command"));
                 }

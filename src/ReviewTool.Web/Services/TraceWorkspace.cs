@@ -8,10 +8,10 @@ namespace ReviewTool.Web.Services;
 public sealed class TraceWorkspace(IConfiguration configuration, IWebHostEnvironment environment,
                                    ILogger<TraceWorkspace> logger) : IDisposable
 {
-    private readonly object lock_ = new();
-    private readonly Dictionary<string, TraceGraph> graphs_ = [];
-    private readonly Dictionary<string, TraceIndex> indexes_ = [];
-    private CancellationTokenSource? running_;
+    private readonly object _lock = new();
+    private readonly Dictionary<string, TraceGraph> _graphs = [];
+    private readonly Dictionary<string, TraceIndex> _indexes = [];
+    private CancellationTokenSource? _running;
 
     public event Action? Changed;
 
@@ -37,18 +37,18 @@ public sealed class TraceWorkspace(IConfiguration configuration, IWebHostEnviron
 
     // C++ 소스가 없고 .csproj·.cs 가 있으면 C# 감지기
     public TargetSuggestion Suggest(string folder) =>
-        ReviewTool.CSharp.CSharpTargetDetector.LooksLikeCSharp(folder)
+        ReviewTool.CSharp.CSharpTargetDetector.IsCSharpFolder(folder)
             ? ReviewTool.CSharp.CSharpTargetDetector.Suggest(folder)
             : CppTargetDetector.Suggest(folder);
 
-    public string SaveTarget(TargetConfig config, bool overwrite)
+    public string SaveTarget(TargetConfig config, bool shouldOverwrite)
     {
         config.Name = CppTargetDetector.SanitizeName(config.Name);
-        var path = config.Save(TargetsDirectory, overwrite);
-        lock (lock_)
+        var path = config.Save(TargetsDirectory, shouldOverwrite);
+        lock (_lock)
         {
-            graphs_.Remove(config.Name);
-            indexes_.Remove(config.Name);
+            _graphs.Remove(config.Name);
+            _indexes.Remove(config.Name);
         }
         // 같은 이름으로 덮어쓰면 이전 설정(다른 폴더일 수 있음)의 결과는 버린다. 색인 캐시는 clangd 가 알아서 갱신한다.
         var trace = new WorkPaths(DataDirectory, config.Name).TraceFile;
@@ -60,7 +60,7 @@ public sealed class TraceWorkspace(IConfiguration configuration, IWebHostEnviron
         return path;
     }
 
-    public bool TargetExists(string name) => File.Exists(ConfigPath(CppTargetDetector.SanitizeName(name)));
+    public bool HasTarget(string name) => File.Exists(ConfigPath(CppTargetDetector.SanitizeName(name)));
 
     // 브라우저는 내 PC 폴더를 못 보므로 서버가 목록을 대신 읽어 준다(이 서버는 127.0.0.1 전용).
     public static IReadOnlyList<FolderEntry> ListFolders(string? path)
@@ -81,7 +81,7 @@ public sealed class TraceWorkspace(IConfiguration configuration, IWebHostEnviron
                 .Where(d => !d.Attributes.HasFlag(FileAttributes.Hidden) && !d.Name.StartsWith('.') &&
                             d.Name is not ("bin" or "obj" or "node_modules"))
                 .OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase)
-                .Select(d => new FolderEntry(d.Name, d.FullName, LooksLikeProject(d)))
+                .Select(d => new FolderEntry(d.Name, d.FullName, IsProjectFolder(d)))
                 .ToList();
         }
         catch (UnauthorizedAccessException)
@@ -90,7 +90,7 @@ public sealed class TraceWorkspace(IConfiguration configuration, IWebHostEnviron
         }
     }
 
-    private static bool LooksLikeProject(DirectoryInfo dir)
+    private static bool IsProjectFolder(DirectoryInfo dir)
     {
         try
         {
@@ -106,34 +106,34 @@ public sealed class TraceWorkspace(IConfiguration configuration, IWebHostEnviron
 
     public (TraceGraph Graph, TraceIndex Index)? Get(string name)
     {
-        lock (lock_)
+        lock (_lock)
         {
-            if (graphs_.TryGetValue(name, out var cached))
+            if (_graphs.TryGetValue(name, out var cached))
             {
-                return (cached, indexes_[name]);
+                return (cached, _indexes[name]);
             }
         }
         var graph = TraceStore.TryLoad(new WorkPaths(DataDirectory, name).TraceFile);
-        if (graph is null || !SameRoot(graph, name))
+        if (graph is null || !HasSameRoot(graph, name))
         {
             return null;
         }
         var index = new TraceIndex(graph);
-        lock (lock_)
+        lock (_lock)
         {
             // 읽는 사이에 분석이 끝나 새 결과가 들어왔으면 그것이 우선이다
-            if (graphs_.TryGetValue(name, out var newer))
+            if (_graphs.TryGetValue(name, out var newer))
             {
-                return (newer, indexes_[name]);
+                return (newer, _indexes[name]);
             }
-            graphs_[name] = graph;
-            indexes_[name] = index;
+            _graphs[name] = graph;
+            _indexes[name] = index;
         }
         return (graph, index);
     }
 
     // 결과가 지금 설정과 같은 폴더를 분석한 것인지. 설정을 손으로 바꿨을 때 옛 결과를 보여 주지 않기 위해.
-    private bool SameRoot(TraceGraph graph, string name)
+    private bool HasSameRoot(TraceGraph graph, string name)
     {
         try
         {
@@ -164,7 +164,7 @@ public sealed class TraceWorkspace(IConfiguration configuration, IWebHostEnviron
     // 검토 기록(확인·보류·메모). 탭이 여러 개여도 같은 파일을 쓰므로 저장은 잠그고, 읽을 때는 파일에서 새로 읽는다.
     public ReviewLog LoadReview(string name)
     {
-        lock (reviewLock_)
+        lock (_reviewLock)
         {
             return ReviewLog.Load(ReviewLog.PathOf(new WorkPaths(DataDirectory, name)));
         }
@@ -173,7 +173,7 @@ public sealed class TraceWorkspace(IConfiguration configuration, IWebHostEnviron
     // 표시 하나를 바꿔 저장한다. 다른 탭이 그사이 남긴 표시를 덮지 않게 파일에서 읽어 고친 뒤 쓴다.
     public ReviewLog UpdateReview(string name, Action<ReviewLog> change)
     {
-        lock (reviewLock_)
+        lock (_reviewLock)
         {
             var path = ReviewLog.PathOf(new WorkPaths(DataDirectory, name));
             var log = ReviewLog.Load(path);
@@ -183,7 +183,7 @@ public sealed class TraceWorkspace(IConfiguration configuration, IWebHostEnviron
         }
     }
 
-    private readonly object reviewLock_ = new();
+    private readonly object _reviewLock = new();
 
     // 비교 기준 결과(코드 포함). 코드 칸의 "바뀐 줄 보기"와 지워진 함수 보기에 쓴다.
     public TraceGraph? LoadSnapshot(string name, string snapshotId) =>
@@ -207,21 +207,21 @@ public sealed class TraceWorkspace(IConfiguration configuration, IWebHostEnviron
             return Task.FromResult(new FreshnessReport(FreshnessState.Unknown, [], [], [], false, "분석 결과가 없습니다."));
         }
         var graph = loaded.Value.Graph;
-        lock (lock_)
+        lock (_lock)
         {
-            if (freshness_.TryGetValue(name, out var cached) && ReferenceEquals(cached.Graph, graph) &&
+            if (_freshnessChecks.TryGetValue(name, out var cached) && ReferenceEquals(cached.Graph, graph) &&
                 (!cached.Task.IsCompleted || DateTime.UtcNow - cached.StartedAt < TimeSpan.FromSeconds(10)))
             {
                 return cached.Task;
             }
             var task = Task.Run(() => EvaluateFreshness(name, graph));
-            freshness_[name] = (graph, task, DateTime.UtcNow);
+            _freshnessChecks[name] = (graph, task, DateTime.UtcNow);
             return task;
         }
     }
 
-    private readonly Dictionary<string, (TraceGraph Graph, Task<FreshnessReport> Task, DateTime StartedAt)> freshness_ =
-        [];
+    private readonly Dictionary<string, (TraceGraph Graph, Task<FreshnessReport> Task, DateTime StartedAt)>
+        _freshnessChecks = [];
 
     private FreshnessReport EvaluateFreshness(string name, TraceGraph graph)
     {
@@ -241,7 +241,7 @@ public sealed class TraceWorkspace(IConfiguration configuration, IWebHostEnviron
 
     public bool StartAnalysis(string name)
     {
-        lock (lock_)
+        lock (_lock)
         {
             if (RunningTarget is not null)
             {
@@ -250,9 +250,9 @@ public sealed class TraceWorkspace(IConfiguration configuration, IWebHostEnviron
             RunningTarget = name;
             LastError = null;
             StatusMessage = "시작";
-            running_ = new CancellationTokenSource();
+            _running = new CancellationTokenSource();
         }
-        var token = running_.Token;
+        var token = _running.Token;
         _ = Task.Run(async () =>
         {
             try
@@ -269,10 +269,10 @@ public sealed class TraceWorkspace(IConfiguration configuration, IWebHostEnviron
                 // 전후 비교의 "직전 분석"
                 SnapshotStore.KeepPrevious(paths);
                 TraceStore.Save(graph, paths.TraceFile);
-                lock (lock_)
+                lock (_lock)
                 {
-                    graphs_[name] = graph;
-                    indexes_[name] = new TraceIndex(graph);
+                    _graphs[name] = graph;
+                    _indexes[name] = new TraceIndex(graph);
                 }
                 StatusMessage = $"완료: 함수 {graph.Nodes.Count}개, 호출 {graph.Edges.Count}개, " +
                     $"{graph.DurationMs / 1000.0:F1}초";
@@ -289,11 +289,11 @@ public sealed class TraceWorkspace(IConfiguration configuration, IWebHostEnviron
             }
             finally
             {
-                lock (lock_)
+                lock (_lock)
                 {
                     RunningTarget = null;
-                    running_?.Dispose();
-                    running_ = null;
+                    _running?.Dispose();
+                    _running = null;
                 }
                 Changed?.Invoke();
             }
@@ -304,20 +304,20 @@ public sealed class TraceWorkspace(IConfiguration configuration, IWebHostEnviron
 
     public void CancelAnalysis()
     {
-        lock (lock_)
+        lock (_lock)
         {
-            running_?.Cancel();
+            _running?.Cancel();
         }
     }
 
     // 앱이 끝날 때(싱글턴 정리) 돌던 분석을 멈추고 토큰 소스를 놓는다.
     public void Dispose()
     {
-        lock (lock_)
+        lock (_lock)
         {
-            running_?.Cancel();
-            running_?.Dispose();
-            running_ = null;
+            _running?.Cancel();
+            _running?.Dispose();
+            _running = null;
         }
     }
 

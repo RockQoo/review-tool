@@ -121,7 +121,7 @@
     // 받는 곳 하나. 누르면: 앞 단계면 그 받는 곳 → 보낸 함수까지, 아니면 받는 함수만
     private RenderFragment StationButton(JourneyNode n, bool repeat) => __builder =>
     {
-        var path = n.Path.Count > 0 ? n.Path : (IReadOnlyList<string>)[n.NodeId];
+        var path = n.PathIds.Count > 0 ? n.PathIds : (IReadOnlyList<string>)[n.NodeId];
         <button class="j-station @(n.NodeId == NodeId ? "here" : "") @(repeat ? "repeat" : "")" title="@journey!.StationText(n)" @onclick="() => Open(path)">
             @if (ShowProcess)
             {
@@ -169,7 +169,7 @@
                         }
                         else
                         {
-                            <button class="link j-send" title="@journey!.LinkText(child)" @onclick="() => Open(child.Path)">
+                            <button class="link j-send" title="@journey!.LinkText(child)" @onclick="() => Open(child.PathIds)">
                                 @Name(child.SenderId ?? "") <span class="loc">@child.SentAt</span>
                             </button>
                             <span class="j-arrow packet">─ @child.LinkKey @(child.SentHow == "변수 타입" ? "(추정)" : "") →</span>

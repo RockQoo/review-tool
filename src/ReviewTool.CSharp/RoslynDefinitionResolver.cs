@@ -10,13 +10,13 @@ namespace ReviewTool.CSharp;
 // 가상·추상·인터페이스 멤버는 소스의 형식에서 구현을 찾아 후보로 낸다(Roslyn 이 상속 관계를 알아 이름 추측이 아니다).
 public sealed class RoslynDefinitionResolver(TargetConfig config) : IDefinitionResolver
 {
-    private readonly SemaphoreSlim gate_ = new(1, 1);
-    private readonly Func<string, bool> filter_ = GlobMatcher.Build(config.Include, config.Exclude);
-    private ProjectSet? projects_;
-    private string stamp_ = "";
-    private List<INamedTypeSymbol>? sourceTypes_;
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly Func<string, bool> _filter = GlobMatcher.Build(config.IncludePatterns, config.ExcludePatterns);
+    private ProjectSet? _projects;
+    private string _stamp = "";
+    private List<INamedTypeSymbol>? _sourceTypes;
 
-    public bool Ready => projects_ is not null;
+    public bool IsReady => _projects is not null;
 
     public SourceSpan? SpanAt(IReadOnlyList<string> lines, Int32 nameLine, Int32 nameColumn)
     {
@@ -82,7 +82,7 @@ public sealed class RoslynDefinitionResolver(TargetConfig config) : IDefinitionR
     public async Task<DefinitionResult> ResolveAsync(string relativeFile, Int32 line, Int32 column,
                                                      CancellationToken cancellationToken)
     {
-        await gate_.WaitAsync(cancellationToken);
+        await _gate.WaitAsync(cancellationToken);
         try
         {
             return await Task.Run(() => Resolve(relativeFile, line, column, cancellationToken), cancellationToken);
@@ -94,7 +94,7 @@ public sealed class RoslynDefinitionResolver(TargetConfig config) : IDefinitionR
         }
         finally
         {
-            gate_.Release();
+            _gate.Release();
         }
     }
 
@@ -162,13 +162,13 @@ public sealed class RoslynDefinitionResolver(TargetConfig config) : IDefinitionR
         var target = new DefinitionTarget { Name = NameOf(symbol), Kind = KindOf(symbol), Via = via };
         // 본문이 있는 선언을 먼저(partial 메서드 등)
         var places = symbol.Locations
-            .Where(l => l.IsInSource && l.SourceTree is { } t && set.Owns(t) && filter_(Relative(t.FilePath)))
+            .Where(l => l.IsInSource && l.SourceTree is { } t && set.ContainsTree(t) && _filter(Relative(t.FilePath)))
             .Select(l => (Location: l, Decl: Declaration(l.SourceTree!.GetRoot(ct), l.SourceSpan.Start)))
             .OrderByDescending(p => p.Decl?.HasBody == true)
             .ToList();
         if (places.Count == 0)
         {
-            target.External = true;
+            target.IsExternal = true;
             target.File = symbol.Locations.FirstOrDefault(l => l.IsInSource)?.SourceTree?.FilePath
                           ?? symbol.ContainingAssembly?.Name ?? "";
             var loc = symbol.Locations.FirstOrDefault(l => l.IsInSource)?.GetLineSpan();
@@ -210,27 +210,27 @@ public sealed class RoslynDefinitionResolver(TargetConfig config) : IDefinitionR
 
     private List<ISymbol> Implementations(ProjectSet set, ISymbol member, CancellationToken ct)
     {
-        sourceTypes_ ??= set.Trees.Where(t => filter_(Relative(t.FilePath)))
+        _sourceTypes ??= set.Trees.Where(t => _filter(Relative(t.FilePath)))
             .SelectMany(t => t.GetRoot(ct).DescendantNodes().OfType<TypeDeclarationSyntax>()
                 .Select(d => set.Model(t).GetDeclaredSymbol(d, ct)).OfType<INamedTypeSymbol>())
             .Distinct(SymbolEqualityComparer.Default).Cast<INamedTypeSymbol>().ToList();
-        var found = new List<ISymbol>();
-        foreach (var type in sourceTypes_.Where(t => t.TypeKind is TypeKind.Class or TypeKind.Struct))
+        var matches = new List<ISymbol>();
+        foreach (var type in _sourceTypes.Where(t => t.TypeKind is TypeKind.Class or TypeKind.Struct))
         {
             var impl = member.ContainingType?.TypeKind == TypeKind.Interface
                 ? type.FindImplementationForInterfaceMember(member)
-                : type.GetMembers(member.Name).FirstOrDefault(m => Overrides(m, member));
+                : type.GetMembers(member.Name).FirstOrDefault(m => IsOverrideOf(m, member));
             if (impl is not null &&
                 !SymbolEqualityComparer.Default.Equals(impl.ContainingType, member.ContainingType) &&
-                !found.Contains(impl, SymbolEqualityComparer.Default))
+                !matches.Contains(impl, SymbolEqualityComparer.Default))
             {
-                found.Add(impl);
+                matches.Add(impl);
             }
         }
-        return found;
+        return matches;
     }
 
-    private static bool Overrides(ISymbol candidate, ISymbol baseMember)
+    private static bool IsOverrideOf(ISymbol candidate, ISymbol baseMember)
     {
         for (var m = Overridden(candidate); m is not null; m = Overridden(m))
         {
@@ -254,30 +254,30 @@ public sealed class RoslynDefinitionResolver(TargetConfig config) : IDefinitionR
     // 소스가 바뀌었으면 다시 컴파일한다(파일 목록·크기·수정 시각)
     private ProjectSet EnsureProjects(CancellationToken ct)
     {
-        var files = SourceFiles.Enumerate(config.Root, CSharpTraceAnalyzer.IsSource, config.Exclude)
-            .Where(f => filter_(Relative(f)))
+        var files = SourceFiles.Enumerate(config.Root, CSharpTraceAnalyzer.IsSource, config.ExcludePatterns)
+            .Where(f => _filter(Relative(f)))
             .ToList();
         var csprojs =
             SourceFiles.Enumerate(config.Root, f => f.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase),
-                                  config.Exclude).ToList();
+                                  config.ExcludePatterns).ToList();
         var stamp = string.Join('|', files.Concat(csprojs).Select(f =>
         {
             var info = new FileInfo(f);
             return $"{f}:{info.Length}:{info.LastWriteTimeUtc.Ticks}";
         }));
-        if (projects_ is null || stamp != stamp_)
+        if (_projects is null || stamp != _stamp)
         {
-            projects_ = ProjectSet.Build(config.Root, files, csprojs, ct);
-            sourceTypes_ = null;
-            stamp_ = stamp;
+            _projects = ProjectSet.Build(config.Root, files, csprojs, ct);
+            _sourceTypes = null;
+            _stamp = stamp;
         }
-        return projects_;
+        return _projects;
     }
 
     public ValueTask DisposeAsync()
     {
-        projects_ = null;
-        sourceTypes_ = null;
+        _projects = null;
+        _sourceTypes = null;
         return ValueTask.CompletedTask;
     }
 }

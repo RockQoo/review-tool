@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace ReviewTool.Core;
 
 // 분석 결과 한 벌. 언어와 무관한 공통 형식이라 C++(clangd)와 나중의 C#(Roslyn) 어댑터가
@@ -41,7 +43,8 @@ public sealed class ChannelInfo
 {
     public string Name { get; set; } = "";
     // true: 다른 프로세스로 가는 패킷(여정으로만 잇는다). false: 같은 프로세스 안의 메시지(호출 선으로 잇는다).
-    public bool CrossProcess { get; set; }
+    [JsonPropertyName("crossProcess")]
+    public bool IsCrossProcess { get; set; }
 }
 
 public enum MessageRole
@@ -114,7 +117,8 @@ public sealed class TraceNode
     public Int32 StartLine { get; set; }
     public Int32 EndLine { get; set; }
     public string Code { get; set; } = "";
-    public bool CodeTruncated { get; set; }
+    [JsonPropertyName("codeTruncated")]
+    public bool IsCodeTruncated { get; set; }
 
     // 전후 비교용 지문. 잘리지 않은 전체 본문 기준이며 공백·주석 차이는 무시한다.
     public string Signature { get; set; } = "";

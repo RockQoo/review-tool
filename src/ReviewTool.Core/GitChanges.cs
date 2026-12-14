@@ -9,20 +9,20 @@ namespace ReviewTool.Core;
 public static partial class GitChanges
 {
     // File: 분석 폴더 기준 상대 경로('/'). DeletionOnly: 지우기만 한 자리(Start = 지운 줄 바로 뒤 줄)
-    public sealed record Hunk(string File, Int32 Start, Int32 End, bool DeletionOnly)
+    public sealed record Hunk(string File, Int32 Start, Int32 End, bool IsDeletionOnly)
     {
         public string Where =>
-            DeletionOnly ? $"{File}:{Start} (지운 줄)" : Start == End ? $"{File}:{Start}" : $"{File}:{Start}-{End}";
+            IsDeletionOnly ? $"{File}:{Start} (지운 줄)" : Start == End ? $"{File}:{Start}" : $"{File}:{Start}-{End}";
     }
 
-    public sealed record Result(string? Error, IReadOnlyList<Hunk> Hunks, IReadOnlyList<string> Untracked);
+    public sealed record Result(string? Error, IReadOnlyList<Hunk> Hunks, IReadOnlyList<string> UntrackedFiles);
 
     public sealed record Matched(Hunk Hunk, IReadOnlyList<string> NodeIds);
 
     public sealed record Unmatched(Hunk Hunk, string Reason);
 
     public sealed record Map(IReadOnlyList<Matched> Hits, IReadOnlyList<Unmatched> Misses,
-                             IReadOnlyList<string> Untracked);
+                             IReadOnlyList<string> UntrackedFiles);
 
     public static readonly string[] Limits =
     [
@@ -47,10 +47,10 @@ public static partial class GitChanges
             return new Result($"git diff 실패: {FirstLine(diff.Err)}", [], []);
         }
         var others = run(root, ["ls-files", "--others", "--exclude-standard"]);
-        var untracked = others.Code == 0
+        var untrackedFiles = others.Code == 0
             ? others.Out.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList()
             : [];
-        return new Result(null, ParseDiff(diff.Out), untracked);
+        return new Result(null, ParseDiff(diff.Out), untrackedFiles);
     }
 
     public static List<Hunk> ParseDiff(string text)
@@ -89,15 +89,15 @@ public static partial class GitChanges
     {
         var functions = graph.Nodes.Values.Where(n => n.Kind != NodeKind.External && n.File.Length > 0 &&
                                                  n.StartLine > 0)
-            .GroupBy(n => Norm(n.File)).ToDictionary(g => g.Key, g => g.ToList());
+            .GroupBy(n => Norm(n.File)).ToDictionary(fileNodes => fileNodes.Key, fileNodes => fileNodes.ToList());
         var inputs = graph.Inputs.Select(i => Norm(i.File)).ToHashSet();
         var hits = new List<Matched>();
         var misses = new List<Unmatched>();
         foreach (var h in changes.Hunks)
         {
             var key = Norm(h.File);
-            var inFile = functions.GetValueOrDefault(key) ?? [];
-            var ids = inFile.Where(n => n.StartLine <= h.End && Math.Max(n.EndLine, n.StartLine) >= h.Start)
+            var fileFunctions = functions.GetValueOrDefault(key) ?? [];
+            var ids = fileFunctions.Where(n => n.StartLine <= h.End && Math.Max(n.EndLine, n.StartLine) >= h.Start)
                 .OrderBy(n => n.StartLine).Select(n => n.Id).ToList();
             if (ids.Count > 0)
             {
@@ -105,12 +105,12 @@ public static partial class GitChanges
             }
             else
             {
-                misses.Add(new Unmatched(h, inFile.Count > 0 || inputs.Contains(key)
+                misses.Add(new Unmatched(h, fileFunctions.Count > 0 || inputs.Contains(key)
                     ? "함수 본문 밖(등록·전역·선언·매크로 등)이거나 진입점에서 닿지 않은 함수"
                     : "분석에 쓰지 않은 파일(범위 밖·설정·새로 생긴 파일 등)"));
             }
         }
-        return new Map(hits, misses, changes.Untracked);
+        return new Map(hits, misses, changes.UntrackedFiles);
     }
 
     private static string Norm(string path) => path.Replace('\\', '/').TrimStart('.', '/').ToLowerInvariant();

@@ -9,75 +9,76 @@ namespace ReviewTool.Cli.Mcp;
 // MCP 로 내보내는 조회 도구. 저장된 분석 결과(data/<대상>/trace.json)만 읽는다. 분석을 돌리거나 파일을 쓰지 않는다.
 public sealed class McpTools(string targetsDirectory, string dataRoot)
 {
-    private readonly Dictionary<string, (DateTime Stamp, TraceGraph Graph, TraceIndex Index)> cache_ = [];
+    private readonly Dictionary<string, (DateTime Stamp, TraceGraph Graph, TraceIndex Index)> _loadedGraphs = [];
 
     private sealed record Tool(string Name, string Description, JsonObject Schema, Func<JsonObject, string> Run);
 
-    private IReadOnlyList<Tool> Tools => tools_ ??=
+    private IReadOnlyList<Tool> Tools => _tools ??=
     [
         new("list_targets", "분석 대상 목록과 각 대상의 분석 시각·규모·신선도(분석 뒤 코드가 바뀌었는지).",
             Schema(), _ => ListTargets()),
         new("get_entrypoints", "대상의 진입점 목록(종류: 패킷·메시지·시작·테스트·함수). filter 로 이름·그룹 일부, kind 로 종류를 걸러 낸다.",
             Schema(("target", "string", "대상 이름", true), ("filter", "string", "이름·그룹에 들어간 글자(선택)", false),
                    ("kind", "string", "종류(선택): packet·message·start·test·function 또는 패킷·메시지·시작·테스트·함수", false)),
-            a => Entrypoints(Target(a), Opt(a, "filter"), Opt(a, "kind"))),
+            args => Entrypoints(Target(args), Opt(args, "filter"), Opt(args, "kind"))),
         new("find_functions", "함수 이름(일부 가능)으로 함수 id 를 찾는다. 다른 도구의 function 인자에 id 나 이름을 넣는다.",
             Schema(("target", "string", "대상 이름", true), ("query", "string", "함수 이름 또는 일부", true)),
-            a => Find(Target(a), Req(a, "query"))),
+            args => Find(Target(args), Req(args, "query"))),
         new("get_flow", "함수(보통 진입점)에서 시작하는 호출 트리. 추정 연결·멈춘 이유·구현 후보를 표시한다.",
             Schema(("target", "string", "대상 이름", true), ("function", "string", "함수 id 또는 이름", true),
                    ("depth", "integer", "펼칠 깊이(기본 4, 최대 12)", false)),
-            a => Flow(Target(a), Req(a, "function"), Math.Clamp(Int(a, "depth") ?? 4, 1, 12))),
+            args => Flow(Target(args), Req(args, "function"), Math.Clamp(Int(args, "depth") ?? 4, 1, 12))),
         new("get_source", "함수 하나의 코드(줄 번호, 줄마다 부르는 함수 표시)와 이 함수를 부르는 곳.",
             Schema(("target", "string", "대상 이름", true), ("function", "string", "함수 id 또는 이름", true)),
-            a => Source(Target(a), Req(a, "function"))),
+            args => Source(Target(args), Req(args, "function"))),
         new("get_flow_context", "진입점 → … → 함수 경로 전체를 Markdown 으로(각 함수 코드, 호출 근거 파일:줄, 못 본 것). " +
                                 "entry 를 주지 않으면 이 함수에 닿는 가장 짧은 진입점 경로를 쓴다.",
             Schema(("target", "string", "대상 이름", true), ("function", "string", "끝 함수 id 또는 이름", true),
                    ("entry", "string", "시작 진입점 함수 id 또는 이름(선택)", false),
                    ("include_code", "boolean", "코드 본문 포함(기본 true)", false)),
-            a => FlowContextText(Target(a), Req(a, "function"), Opt(a, "entry"), Bool(a, "include_code") ?? true)),
+            args => FlowContextText(Target(args), Req(args, "function"), Opt(args, "entry"),
+                                    Bool(args, "include_code") ?? true)),
         new("get_impact", "이 함수를 바꾸면 영향받는 진입점(패킷)과 각 대표 경로. 호출자를 거슬러 올라간다.",
             Schema(("target", "string", "대상 이름", true), ("function", "string", "함수 id 또는 이름", true)),
-            a => Impact(Target(a), Req(a, "function"))),
+            args => Impact(Target(args), Req(args, "function"))),
         new("compare", "기준 분석(수정 전)과 지금 분석의 구조 차이: 진입점·함수(본문/시그니처/추가/삭제)·호출 변화.",
             Schema(("target", "string", "대상 이름", true),
                    ("baseline", "string", "기준 id(기본 previous = 직전 분석). list_targets 에 기준 목록이 나온다", false)),
-            a => Compare(Target(a), Opt(a, "baseline") ?? SnapshotStore.PreviousId)),
+            args => Compare(Target(args), Opt(args, "baseline") ?? SnapshotStore.PreviousId)),
         new("get_journey", "패킷 여정: 이 진입점에 패킷이 오기까지(보낸 프로세스·함수·줄)와 여기서 보내는 패킷이 어느 프로세스의 어느 핸들러로 가는지. " +
                            "보낸 곳(SendPacket(X))과 X 를 받는 곳을 이름으로 잇는다(추정).",
             Schema(("target", "string", "대상 이름", true), ("entry", "string", "진입점 표시 이름(C2ZMove 등)·함수 id·함수 이름", true)),
-            a => JourneyText(Target(a), Req(a, "entry"))),
+            args => JourneyText(Target(args), Req(args, "entry"))),
         new("get_flow_summary", "흐름 요약: 진입점에서 소스 순서대로 내려가며 표시(설정·스레드·등록·네트워크·DB·캐시·작업 단위)가 붙은 호출만. " +
                                 "main 이면 시작 순서, 패킷 핸들러면 DB·캐시 접근 순서.",
             Schema(("target", "string", "대상 이름", true), ("entry", "string", "진입점 표시 이름·함수 id·함수 이름", true),
                    ("tag", "string", "이 표시만(선택)", false)),
-            a => SummaryText(Target(a), Req(a, "entry"), Opt(a, "tag"))),
+            args => SummaryText(Target(args), Req(args, "entry"), Opt(args, "tag"))),
         new("get_system_map", "전체 흐름도: 프로세스별 클래스와 클래스 사이 호출 수, 프로세스를 넘는 패킷.",
             Schema(("target", "string", "대상 이름", true)),
-            a => MapText(Target(a))),
+            args => MapText(Target(args))),
         new("get_class", "클래스 선언: 파일:줄, 부모, 멤버(필드·메서드), 이 클래스의 분석된 함수.",
             Schema(("target", "string", "대상 이름", true), ("name", "string", "클래스 이름(일부 가능)", true)),
-            a => ClassText(Target(a), Req(a, "name"))),
+            args => ClassText(Target(args), Req(args, "name"))),
         new("get_checks", "점검 규칙(대상 설정 checks): 규칙마다 상태(돌았음·꺼짐·오류)와 지적. 지적마다 근거 파일:줄, 확실도(높음·보통·낮음)와 그 이유, " +
                           "진입점에서의 경로. 락 안 I/O, 작업 단위·레인 밖 접근, 차감 뒤 지급, 금지된 의존 같은 규칙이다(이름·소스 텍스트 추정).",
             Schema(("target", "string", "대상 이름", true), ("rule", "string", "이 규칙 이름만(선택)", false),
                    ("entry", "string", "이 진입점 경로에 걸친 지적만(선택). 표시 이름·함수 id·함수 이름", false)),
-            a => ChecksText(Req(a, "target"), Target(a), Opt(a, "rule"), Opt(a, "entry"))),
+            args => ChecksText(Req(args, "target"), Target(args), Opt(args, "rule"), Opt(args, "entry"))),
         new("get_review", "사람의 검토 기록: 함수마다 확인·보류·메모와, 표시 뒤 본문이 바뀌어 다시 봐야 하는 함수. " +
                           "entry 를 주면 그 진입점에서 닿는 함수 중 아직 확인하지 않은 것(검토 남은 곳)을 보여 준다.",
             Schema(("target", "string", "대상 이름", true), ("entry", "string", "진입점 표시 이름·함수 id·함수 이름(선택)", false)),
-            a => ReviewText(Req(a, "target"), Target(a), Opt(a, "entry"))),
+            args => ReviewText(Req(args, "target"), Target(args), Opt(args, "entry"))),
     ];
 
-    private IReadOnlyList<Tool>? tools_;
+    private IReadOnlyList<Tool>? _tools;
 
     public JsonArray List()
     {
-        var array = new JsonArray();
+        var toolEntries = new JsonArray();
         foreach (var t in Tools)
         {
-            array.Add(new JsonObject
+            toolEntries.Add(new JsonObject
             {
                 ["name"] = t.Name,
                 ["description"] = t.Description,
@@ -85,7 +86,7 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
                 ["annotations"] = new JsonObject { ["readOnlyHint"] = true },
             });
         }
-        return array;
+        return toolEntries;
     }
 
     public string Call(string name, JsonObject args)
@@ -170,7 +171,7 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
             {
                 FreshnessState.Fresh => "최신",
                 FreshnessState.Stale => $"바뀜 {r.Count}개 — 결과의 코드·줄 번호가 지금과 다를 수 있음 " +
-                    $"({string.Join(", ", r.Changed.Concat(r.Added).Take(5))})",
+                    $"({string.Join(", ", r.ChangedFiles.Concat(r.AddedFiles).Take(5))})",
                 _ => "확인 불가: " + r.Reason,
             };
         }
@@ -188,31 +189,32 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
         }
         var wanted = kind is null ? null : EntryKind.Normalize(kind);
         var sb = new StringBuilder();
-        var list = t.G.EntryPoints.Where(e => wanted is null || EntryKind.Of(e) == wanted).Where(e => filter is null ||
+        var entries = t.G.EntryPoints.Where(e => wanted is null || EntryKind.Of(e) == wanted)
+                                     .Where(e => filter is null ||
                                               e.Label.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
                                               e.Group.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToList();
-        foreach (var group in list.GroupBy(e => e.Group))
+        foreach (var groupEntries in entries.GroupBy(e => e.Group))
         {
-            sb.Append("## ").Append(group.Key).Append('\n');
-            foreach (var e in group)
+            sb.Append("## ").Append(groupEntries.Key).Append('\n');
+            foreach (var e in groupEntries)
             {
                 sb.Append("- ").Append(e.Label).Append("  [").Append(EntryKind.Label(EntryKind.Of(e))).Append("]  id=")
                   .Append(e.NodeId)
                   .Append("  등록 ").Append(e.RegisteredAt).Append('\n');
             }
         }
-        return list.Count == 0 ? "맞는 진입점이 없습니다." : $"진입점 {list.Count}개\n\n{sb}";
+        return entries.Count == 0 ? "맞는 진입점이 없습니다." : $"진입점 {entries.Count}개\n\n{sb}";
     }
 
     private static string Find((TraceGraph G, TraceIndex I) t, string query)
     {
-        var found = TraceQueries.FindFunctions(t.G, query, 50);
-        if (found.Count == 0)
+        var matches = TraceQueries.FindFunctions(t.G, query, 50);
+        if (matches.Count == 0)
         {
             return "찾지 못했습니다. (분석에서 진입점으로부터 닿은 함수만 있습니다)";
         }
         var entries = t.G.EntryPoints.Select(e => e.NodeId).ToHashSet();
-        return string.Join('\n', found.Select(n =>
+        return string.Join('\n', matches.Select(n =>
             $"- {n.Name}{(n.Kind == NodeKind.External ? "  [범위 밖]" : $"  {n.File}:{n.StartLine}")}" +
             $"{(entries.Contains(n.Id) ? "  [진입점]" : "")}  id={n.Id}"));
     }
@@ -258,23 +260,23 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
     }
 
     private static string FlowContextText((TraceGraph G, TraceIndex I) t, string function, string? entry,
-                                          bool includeCode)
+                                          bool shouldIncludeCode)
     {
         var target = Resolve(t.G, function);
-        List<string>? path;
+        List<string>? pathIds;
         if (entry is not null)
         {
             var start = Resolve(t.G, entry);
-            path = TraceQueries.PathFrom(t.G, t.I, start.Id, target.Id)
+            pathIds = TraceQueries.PathFrom(t.G, t.I, start.Id, target.Id)
                    ?? throw new ToolException($"{start.Name} 에서 {target.Name} 까지 가는 호출 경로가 분석 결과에 없습니다.");
         }
         else
         {
-            var hit = ImpactAnalyzer.Analyze(t.G, target.Id).Entries.OrderBy(e => e.Path.Count).FirstOrDefault()
+            var hit = ImpactAnalyzer.Analyze(t.G, target.Id).Entries.OrderBy(e => e.PathIds.Count).FirstOrDefault()
                       ?? throw new ToolException($"{target.Name} 에 닿는 진입점을 찾지 못했습니다.");
-            path = [.. hit.Path];
+            pathIds = [.. hit.PathIds];
         }
-        return FlowContext.ToMarkdown(t.G, path, new FlowContext.Options { IncludeCode = includeCode });
+        return FlowContext.ToMarkdown(t.G, pathIds, new FlowContext.Options { ShouldIncludeCode = shouldIncludeCode });
     }
 
     private static string Impact((TraceGraph G, TraceIndex I) t, string function)
@@ -287,7 +289,8 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
         foreach (var e in r.Entries)
         {
             sb.Append("- ").Append(e.Entry.Label).Append(" · ").Append(e.Entry.Group).Append(": ")
-              .Append(string.Join(" → ", e.Path.Select(p => TraceQueries.ShortName(t.G.Nodes[p].Name)))).Append('\n');
+              .Append(string.Join(" → ", e.PathIds.Select(p => TraceQueries.ShortName(t.G.Nodes[p].Name))))
+              .Append('\n');
         }
         sb.Append("\n증명하지 않는 것:\n");
         foreach (var l in ImpactAnalyzer.Limits)
@@ -300,15 +303,15 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
     // 진입점 표시 이름(패킷 이름)이 정확히 맞으면 그 진입점, 아니면 함수로 찾는다
     private static TraceNode ResolveEntry(TraceGraph g, string query)
     {
-        var byLabel = g.EntryPoints.Where(e => e.Label == query.Trim()).ToList();
-        if (byLabel.Count == 1)
+        var labelMatches = g.EntryPoints.Where(e => e.Label == query.Trim()).ToList();
+        if (labelMatches.Count == 1)
         {
-            return g.Nodes[byLabel[0].NodeId];
+            return g.Nodes[labelMatches[0].NodeId];
         }
-        if (byLabel.Count > 1)
+        if (labelMatches.Count > 1)
         {
-            throw new ToolException($"이 이름의 진입점이 {byLabel.Count}개입니다. id 로 고르세요:\n" +
-                                string.Join('\n', byLabel.Select(e => $"- {e.Label} · {e.Group}  id={e.NodeId}")));
+            throw new ToolException($"이 이름의 진입점이 {labelMatches.Count}개입니다. id 로 고르세요:\n" +
+                                string.Join('\n', labelMatches.Select(e => $"- {e.Label} · {e.Group}  id={e.NodeId}")));
         }
         return Resolve(g, query);
     }
@@ -372,18 +375,18 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
             throw new ToolException("이 분석 결과에는 클래스 정보가 없습니다. 재분석하면 생깁니다.");
         }
         var q = name.Trim();
-        var found = t.G.Types.Where(x => x.Name == q).ToList();
-        if (found.Count == 0)
+        var matchedTypes = t.G.Types.Where(x => x.Name == q).ToList();
+        if (matchedTypes.Count == 0)
         {
-            found = t.G.Types.Where(x => x.Name.EndsWith("::" + q, StringComparison.Ordinal) ||
+            matchedTypes = t.G.Types.Where(x => x.Name.EndsWith("::" + q, StringComparison.Ordinal) ||
                                          x.Name.Contains(q, StringComparison.OrdinalIgnoreCase)).Take(20).ToList();
         }
-        if (found.Count != 1)
+        if (matchedTypes.Count != 1)
         {
-            return found.Count == 0 ? "찾지 못했습니다. (흐름에 나온 클래스만 있습니다)"
-                : "여러 개입니다:\n" + string.Join('\n', found.Select(x => $"- {x.Name}  {x.File}:{x.Line}"));
+            return matchedTypes.Count == 0 ? "찾지 못했습니다. (흐름에 나온 클래스만 있습니다)"
+                : "여러 개입니다:\n" + string.Join('\n', matchedTypes.Select(x => $"- {x.Name}  {x.File}:{x.Line}"));
         }
-        var type = found[0];
+        var type = matchedTypes[0];
         var sb = new StringBuilder();
         sb.Append("# ").Append(type.Kind).Append(' ').Append(type.Name).Append("  (").Append(type.File).Append(':')
             .Append(type.Line).Append(")\n");
@@ -455,31 +458,31 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
         }
         void Section(string title, IEnumerable<string> items)
         {
-            var list = items.ToList();
-            if (list.Count == 0)
+            var listedItems = items.ToList();
+            if (listedItems.Count == 0)
             {
                 return;
             }
-            sb.Append("\n## ").Append(title).Append(' ').Append(list.Count).Append('\n');
-            foreach (var i in list.Take(100))
+            sb.Append("\n## ").Append(title).Append(' ').Append(listedItems.Count).Append('\n');
+            foreach (var i in listedItems.Take(100))
             {
                 sb.Append("- ").Append(i).Append('\n');
             }
-            if (list.Count > 100)
+            if (listedItems.Count > 100)
             {
-                sb.Append("- … ").Append(list.Count - 100).Append("개 더\n");
+                sb.Append("- … ").Append(listedItems.Count - 100).Append("개 더\n");
             }
         }
         static string F(SnapshotComparer.FunctionRef f) => $"{f.Name} ({f.File}:{f.Line})";
-        Section("본문 바뀜", r.BodyChanged.Select(F));
-        Section("시그니처 바뀜", r.SignatureChanged.Select(p => $"{F(p.Before)} → {F(p.After)}"));
-        Section("함수 추가", r.FunctionsAdded.Select(F));
-        Section("함수 삭제", r.FunctionsRemoved.Select(F));
+        Section("본문 바뀜", r.BodyChangedFunctions.Select(F));
+        Section("시그니처 바뀜", r.SignatureChangedFunctions.Select(p => $"{F(p.Before)} → {F(p.After)}"));
+        Section("함수 추가", r.AddedFunctions.Select(F));
+        Section("함수 삭제", r.RemovedFunctions.Select(F));
         Section("이름 변경 후보(본문 같음)", r.RenameCandidates.Select(p => $"{p.Before.Name} → {p.After.Name}"));
-        Section("호출 추가", r.CallsAdded.Select(c => $"{c.From} → {c.To}"));
-        Section("호출 삭제", r.CallsRemoved.Select(c => $"{c.From} → {c.To}"));
-        Section("진입점 추가", r.EntriesAdded);
-        Section("진입점 삭제", r.EntriesRemoved);
+        Section("호출 추가", r.AddedCalls.Select(c => $"{c.From} → {c.To}"));
+        Section("호출 삭제", r.RemovedCalls.Select(c => $"{c.From} → {c.To}"));
+        Section("진입점 추가", r.AddedEntries);
+        Section("진입점 삭제", r.RemovedEntries);
         sb.Append("\n증명하지 않는 것:\n");
         foreach (var l in SnapshotComparer.Limits)
         {
@@ -510,14 +513,14 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
     {
         var log = ReviewLog.Load(ReviewLog.PathOf(Paths(LoadConfig(name))));
         var sb = new StringBuilder("# 검토 기록: ").Append(name).Append("\n\n");
-        var marked =
+        var markedNodes =
             t.G.Nodes.Values.Where(n => log.StateOf(n) != ReviewLog.State.None)
                 .OrderBy(n => n.Name, StringComparer.Ordinal).ToList();
-        if (marked.Count == 0)
+        if (markedNodes.Count == 0)
         {
             sb.Append("- 표시한 함수가 없습니다(화면의 코드 칸에서 \"확인\"·\"보류\").\n");
         }
-        foreach (var n in marked)
+        foreach (var n in markedNodes)
         {
             var state = log.StateOf(n) switch
             {
@@ -536,20 +539,20 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
             var (done, total) = log.Progress(t.G, t.I, e.Id);
             sb.Append("\n## ").Append(EntryTitle(t.G, e)).Append(": 확인 ").Append(done).Append('/').Append(total)
                 .Append("\n\n");
-            var seen = new HashSet<string> { e.Id };
-            var queue = new Queue<string>(seen);
-            while (queue.Count > 0)
+            var seenIds = new HashSet<string> { e.Id };
+            var pendingIds = new Queue<string>(seenIds);
+            while (pendingIds.Count > 0)
             {
-                var id = queue.Dequeue();
+                var id = pendingIds.Dequeue();
                 if (t.G.Nodes.TryGetValue(id, out var n) && n.Kind != NodeKind.External &&
                     log.StateOf(n) != ReviewLog.State.Checked)
                 {
                     sb.Append("- 남음: `").Append(n.Name).Append("` ").Append(n.File).Append(':').Append(n.StartLine)
                         .Append('\n');
                 }
-                foreach (var c in t.I.ChildrenOf(id).Where(c => seen.Add(c.To)))
+                foreach (var c in t.I.ChildrenOf(id).Where(c => seenIds.Add(c.To)))
                 {
-                    queue.Enqueue(c.To);
+                    pendingIds.Enqueue(c.To);
                 }
             }
         }
@@ -557,7 +560,7 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
         return sb.ToString();
     }
 
-    private WorkPaths Paths(TargetConfig config) => new(dataRoot, config.Name, create: false);
+    private WorkPaths Paths(TargetConfig config) => new(dataRoot, config.Name, shouldCreate: false);
 
     private (TraceGraph Graph, TraceIndex Index)? TryGraph(string name)
     {
@@ -570,9 +573,9 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
         var stamp = File.GetLastWriteTimeUtc(file);
         TraceGraph? graph = null;
         TraceIndex? index = null;
-        lock (cache_)
+        lock (_loadedGraphs)
         {
-            if (cache_.TryGetValue(name, out var c) && c.Stamp == stamp)
+            if (_loadedGraphs.TryGetValue(name, out var c) && c.Stamp == stamp)
             {
                 (graph, index) = (c.Graph, c.Index);
             }
@@ -585,13 +588,13 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
                 return null;
             }
             index = new TraceIndex(graph);
-            lock (cache_)
+            lock (_loadedGraphs)
             {
-                cache_[name] = (stamp, graph, index);
+                _loadedGraphs[name] = (stamp, graph, index);
             }
         }
         // 설정의 root 를 다른 저장소로 바꾼 뒤 재분석 전이면, 옛 저장소의 결과를 이 대상의 것으로 내주지 않는다
-        if (!SameRoot(graph.RootDirectory, config.Root))
+        if (!HasSameRoot(graph.RootDirectory, config.Root))
         {
             throw new ToolException($"대상 {name} 의 설정 폴더({config.Root})와 분석 결과의 폴더({graph.RootDirectory})" +
                 "가 다릅니다. 재분석이 필요합니다.");
@@ -599,7 +602,7 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
         return (graph, index!);
     }
 
-    private static bool SameRoot(string a, string b)
+    private static bool HasSameRoot(string a, string b)
     {
         try
         {
@@ -614,23 +617,23 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
         }
     }
 
-    private (TraceGraph G, TraceIndex I) Target(JsonObject a)
+    private (TraceGraph G, TraceIndex I) Target(JsonObject args)
     {
-        var name = Req(a, "target");
+        var name = Req(args, "target");
         return TryGraph(name) ?? throw new ToolException($"대상 {name} 의 분석 결과가 없습니다. 먼저 분석하세요.");
     }
 
     private static TraceNode Resolve(TraceGraph g, string function)
     {
-        var found = TraceQueries.FindFunctions(g, function, 20);
-        return found.Count switch
+        var matches = TraceQueries.FindFunctions(g, function, 20);
+        return matches.Count switch
         {
             0 => throw new ToolException($"함수 {function} 을(를) 찾지 못했습니다. find_functions 로 찾아 보세요."),
-            1 => found[0],
+            1 => matches[0],
             // FindFunctions 는 이름이 정확히 같은 것이 있으면 그것만 준다: 여럿이면 오버로드나 파일별 static 함수
             _ => throw new ToolException(
                 $"{function} 에 맞는 함수가 여러 개입니다. id 로 지정하세요:\n" +
-                string.Join('\n', found.Select(n => $"- {n.Name}  {n.File}:{n.StartLine}  id={n.Id}"))),
+                string.Join('\n', matches.Select(n => $"- {n.Name}  {n.File}:{n.StartLine}  id={n.Id}"))),
         };
     }
 
@@ -639,33 +642,34 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
     private static JsonObject Schema(params (string Name, string Type, string Description, bool Required)[] props)
     {
         var properties = new JsonObject();
-        var required = new JsonArray();
+        var requiredNames = new JsonArray();
         foreach (var p in props)
         {
             properties[p.Name] = new JsonObject { ["type"] = p.Type, ["description"] = p.Description };
             if (p.Required)
             {
-                required.Add(p.Name);
+                requiredNames.Add(p.Name);
             }
         }
         var schema = new JsonObject { ["type"] = "object", ["properties"] = properties };
-        if (required.Count > 0)
+        if (requiredNames.Count > 0)
         {
-            schema["required"] = required;
+            schema["required"] = requiredNames;
         }
         return schema;
     }
 
-    private static string? Opt(JsonObject a, string key) =>
-        a[key] is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s) ? s.Trim() : null;
+    private static string? Opt(JsonObject args, string key) =>
+        args[key] is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s) ? s.Trim() : null;
 
-    private static string Req(JsonObject a, string key) => Opt(a, key) ?? throw new ToolException($"{key} 인자가 필요합니다.");
+    private static string Req(JsonObject args, string key) =>
+        Opt(args, key) ?? throw new ToolException($"{key} 인자가 필요합니다.");
 
-    private static Int32? Int(JsonObject a, string key) =>
-        a[key] is JsonValue v ? v.TryGetValue<Int32>(out var i) ? i : v.TryGetValue<double>(out var d) ? (Int32)d
+    private static Int32? Int(JsonObject args, string key) =>
+        args[key] is JsonValue v ? v.TryGetValue<Int32>(out var i) ? i : v.TryGetValue<double>(out var d) ? (Int32)d
             : v.TryGetValue<string>(out var s) && Int32.TryParse(s, out var p) ? p : null : null;
 
-    private static bool? Bool(JsonObject a, string key) =>
-        a[key] is JsonValue v ? v.TryGetValue<bool>(out var b) ? b
-            : v.TryGetValue<string>(out var s) && bool.TryParse(s, out var p) ? p : null : null;
+    private static bool? Bool(JsonObject args, string key) =>
+        args[key] is JsonValue v ? v.TryGetValue<bool>(out var isOn) ? isOn
+            : v.TryGetValue<string>(out var s) && bool.TryParse(s, out var isOnText) ? isOnText : null : null;
 }

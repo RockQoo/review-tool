@@ -19,13 +19,16 @@ public static partial class CompileDatabase
             ? FromVcxproj(config, sourceFilter, diagnostics)
             : FromFlags(config, sourceFilter);
 
-        var system = SystemArguments(config, diagnostics);
-        if (system.Count == 0)
+        var systemArgs = SystemArguments(config, diagnostics);
+        if (systemArgs.Count == 0)
         {
             return entries;
         }
         // "clang++ -xc++ -std=..." 바로 뒤에 시스템 헤더 옵션을 끼운다
-        return entries.Select(e => e with { Arguments = [.. e.Arguments.Take(3), .. system, .. e.Arguments.Skip(3)] })
+        return entries.Select(e => e with
+        {
+            Arguments = [.. e.Arguments.Take(3), .. systemArgs, .. e.Arguments.Skip(3)],
+        })
                    .ToList();
     }
 
@@ -37,7 +40,7 @@ public static partial class CompileDatabase
             args.AddRange(config.Cpp.SystemIncludeDirs.Select(d => "-isystem" + d));
             return args;
         }
-        if (!config.Cpp.DetectMsvc)
+        if (!config.Cpp.ShouldDetectMsvc)
         {
             return args;
         }
@@ -55,7 +58,7 @@ public static partial class CompileDatabase
 
     public static void Write(IEnumerable<CompileEntry> entries, string directory)
     {
-        var array = new JsonArray();
+        var jsonEntries = new JsonArray();
         foreach (var e in entries)
         {
             var args = new JsonArray();
@@ -63,7 +66,7 @@ public static partial class CompileDatabase
             {
                 args.Add(a);
             }
-            array.Add(new JsonObject
+            jsonEntries.Add(new JsonObject
             {
                 ["directory"] = e.Directory,
                 ["file"] = e.File,
@@ -71,26 +74,26 @@ public static partial class CompileDatabase
             });
         }
         File.WriteAllText(Path.Combine(directory, "compile_commands.json"),
-                          array.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+                          jsonEntries.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
     }
 
     private static List<CompileEntry> FromFlags(TargetConfig config, Func<string, bool> sourceFilter)
     {
-        var result = new List<CompileEntry>();
-        foreach (var file in EnumerateSources(config.Root, sourceFilter, config.Exclude))
+        var entries = new List<CompileEntry>();
+        foreach (var file in EnumerateSources(config.Root, sourceFilter, config.ExcludePatterns))
         {
-            result.Add(new CompileEntry(config.Root, file,
+            entries.Add(new CompileEntry(config.Root, file,
                 MakeArguments(config, config.Cpp.Standard, config.Cpp.ExtraIncludeDirs, config.Cpp.ExtraDefines,
                               file)));
         }
-        return result;
+        return entries;
     }
 
     private static List<CompileEntry> FromVcxproj(TargetConfig config, Func<string, bool> sourceFilter,
                                                   List<string> diagnostics)
     {
-        var result = new List<CompileEntry>();
-        var projects = SourceFiles.Enumerate(config.Root, IsVcxproj, config.Exclude).ToList();
+        var entries = new List<CompileEntry>();
+        var projects = SourceFiles.Enumerate(config.Root, IsVcxproj, config.ExcludePatterns).ToList();
         if (projects.Count == 0)
         {
             diagnostics.Add("vcxproj 를 찾지 못해 cpp.extraIncludeDirs/extraDefines 만으로 해석했습니다.");
@@ -112,11 +115,11 @@ public static partial class CompileDatabase
                 {
                     continue;
                 }
-                result.Add(new CompileEntry(Path.GetDirectoryName(projectPath)!, file,
+                entries.Add(new CompileEntry(Path.GetDirectoryName(projectPath)!, file,
                                             MakeArguments(config, std, includes, defines, file)));
             }
         }
-        return result;
+        return entries;
     }
 
     private static List<string> MakeArguments(TargetConfig config, string std, IEnumerable<string> includes,
@@ -137,10 +140,10 @@ public static partial class CompileDatabase
     }
 
     public static IEnumerable<string> EnumerateSources(string root, Func<string, bool> sourceFilter,
-                                                       IReadOnlyList<string>? exclude = null)
+                                                       IReadOnlyList<string>? excludePatterns = null)
     {
         foreach (var file in SourceFiles.Enumerate(root, f => f.EndsWith(".cpp", StringComparison.OrdinalIgnoreCase),
-                                                   exclude))
+                                                   excludePatterns))
         {
             if (sourceFilter(Path.GetRelativePath(root, file).Replace('\\', '/')))
             {

@@ -64,10 +64,10 @@ public class FreshnessTests
             var r = Freshness.Evaluate(graph, [files[0], c], "cfg2");
 
             Assert.Equal(FreshnessState.Stale, r.State);
-            Assert.Equal(["a.cpp"], r.Changed);
-            Assert.Equal(["c.cpp"], r.Added);
-            Assert.Equal(["b.h"], r.Removed);
-            Assert.True(r.ConfigChanged);
+            Assert.Equal(["a.cpp"], r.ChangedFiles);
+            Assert.Equal(["c.cpp"], r.AddedFiles);
+            Assert.Equal(["b.h"], r.RemovedFiles);
+            Assert.True(r.IsConfigChanged);
             Assert.Equal(4, r.Count);
             Assert.True(r.IsChanged("a.cpp"));
             Assert.True(r.IsChanged("b.h"));

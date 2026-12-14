@@ -50,7 +50,7 @@ public class GitChangesTests
         // 분석에 쓴 파일(Handlers.cpp)
         Assert.Contains("함수 본문 밖", map.Misses[1].Reason);
         Assert.Contains("분석에 쓰지 않은 파일", map.Misses[2].Reason);
-        Assert.Equal(["src/New.cpp"], map.Untracked);
+        Assert.Equal(["src/New.cpp"], map.UntrackedFiles);
     }
 
     private static void Git(string dir, params string[] args)
@@ -102,7 +102,7 @@ public class GitChangesTests
             Assert.Null(result.Error);
             // 분석 폴더 밖(outside.txt)은 빠짐
             Assert.Equal(["a.cpp:4"], result.Hunks.Select(h => h.Where));
-            Assert.Equal(["new.cpp"], result.Untracked);
+            Assert.Equal(["new.cpp"], result.UntrackedFiles);
             // 읽기만(색인을 고쳐 쓰지 않음)
             Assert.Equal(before, File.GetLastWriteTimeUtc(index));
         }

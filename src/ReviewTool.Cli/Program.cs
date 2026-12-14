@@ -53,8 +53,8 @@ internal static class CliMain
             var index = new TraceIndex(loaded);
             var options = new ShareReport.Options
             {
-                IncludeSource = args.Contains("--source"),
-                IncludeAbsolutePaths = args.Contains("--abs-paths"),
+                ShouldIncludeSource = args.Contains("--source"),
+                ShouldIncludeAbsolutePaths = args.Contains("--abs-paths"),
             };
             for (var i = 0; i + 1 < args.Length; i++)
             {
@@ -63,15 +63,15 @@ internal static class CliMain
                     continue;
                 }
                 var wanted = args[i + 1];
-                var found =
+                var matchedIds =
                     loaded.EntryPoints.Where(e => e.Label == wanted || e.NodeId == wanted).Select(e => e.NodeId)
                         .Distinct().ToList();
-                if (found.Count == 0)
+                if (matchedIds.Count == 0)
                 {
                     Console.Error.WriteLine($"진입점을 찾지 못함: {wanted}");
                     return 1;
                 }
-                options.EntryNodeIds.AddRange(found);
+                options.EntryNodeIds.AddRange(matchedIds);
             }
             var report = Checks.Run(config.Checks, loaded, index, Checks.ReadFrom(config.Root));
             var text = ShareReport.Build(loaded, index, options, report);
@@ -159,9 +159,9 @@ internal static class CliMain
     {
         Console.WriteLine($"대상 {graph.TargetName} · 진입점 {graph.EntryPoints.Count} · 노드 {graph.Nodes.Count}" +
             $" · 호출 {graph.Edges.Count} · {graph.DurationMs / 1000.0:F1}초");
-        foreach (var group in graph.EntryPoints.GroupBy(e => e.Group))
+        foreach (var groupEntries in graph.EntryPoints.GroupBy(e => e.Group))
         {
-            Console.WriteLine($"  {group.Key}: {string.Join(", ", group.Select(e => e.Label))}");
+            Console.WriteLine($"  {groupEntries.Key}: {string.Join(", ", groupEntries.Select(e => e.Label))}");
         }
         foreach (var d in graph.Diagnostics)
         {
@@ -172,7 +172,7 @@ internal static class CliMain
     private static Int32 Init(string[] args)
     {
         // C++ 소스가 없고 .csproj·.cs 가 있으면 C# 감지기
-        var suggestion = ReviewTool.CSharp.CSharpTargetDetector.LooksLikeCSharp(args[1])
+        var suggestion = ReviewTool.CSharp.CSharpTargetDetector.IsCSharpFolder(args[1])
             ? ReviewTool.CSharp.CSharpTargetDetector.Suggest(args[1], Option(args, "--name"))
             : CppTargetDetector.Suggest(args[1], Option(args, "--name"));
         var config = suggestion.Config;
@@ -180,7 +180,7 @@ internal static class CliMain
         string path;
         try
         {
-            path = config.Save(targets, overwrite: args.Contains("--force"));
+            path = config.Save(targets, shouldOverwrite: args.Contains("--force"));
         }
         catch (IOException ex)
         {
@@ -190,12 +190,14 @@ internal static class CliMain
         Console.WriteLine($"대상 {config.Name}: {config.Root}");
         var how = config.Language == "csharp" ? "언어 C# (Roslyn)" : $"컴파일 옵션: {config.Cpp.CompileFrom}";
         var ext = config.Language == "csharp" ? ".cs" : ".cpp";
-        Console.WriteLine($"  {how} · 범위 {(config.Include.Count == 0 ? "전체" : string.Join(", ", config.Include))}" +
-                          $"{(config.Exclude.Count > 0 ? " 제외 " + string.Join(", ", config.Exclude) : "")}" +
+        var scope = config.IncludePatterns.Count == 0 ? "전체" : string.Join(", ", config.IncludePatterns);
+        var excluded = config.ExcludePatterns.Count > 0 ? " 제외 " + string.Join(", ", config.ExcludePatterns) : "";
+        Console.WriteLine($"  {how} · 범위 {scope}" +
+                          $"{excluded}" +
                           $" · {ext} {suggestion.SourceCount}개");
         foreach (var p in suggestion.Presets)
         {
-            Console.WriteLine($"  [{(p.Enabled ? "x" : " ")}] {p.Preset.Name}: {p.Matches}개 " +
+            Console.WriteLine($"  [{(p.IsEnabled ? "x" : " ")}] {p.Preset.Name}: {p.Matches}개 " +
                 $"{string.Join(", ", p.Samples)}");
         }
         foreach (var n in suggestion.Notes)

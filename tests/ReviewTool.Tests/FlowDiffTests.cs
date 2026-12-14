@@ -13,26 +13,26 @@ public class FlowDiffTests
     [Fact]
     public void 바뀐_줄은_지운_줄_다음_더한_줄로()
     {
-        var before = new[] { "void F()", "{", "    if (!ok)", "        return;", "    Send();", "}" };
-        var after =
+        var beforeLines = new[] { "void F()", "{", "    if (!ok)", "        return;", "    Send();", "}" };
+        var afterLines =
             new[] { "void F()", "{", "    if (!ok || empty)", "        return;", "    Log();", "    Send();", "}" };
 
-        var diff = Compare(before, 10, after, 12);
+        var diffLines = Compare(beforeLines, 10, afterLines, 12);
 
-        Assert.Equal("=void F() ={ -if (!ok) +if (!ok || empty) =return; +Log(); =Send(); =}", Show(diff));
-        var changed = diff.Single(l => l.Op == Op.Added && l.Text.Contains("empty"));
+        Assert.Equal("=void F() ={ -if (!ok) +if (!ok || empty) =return; +Log(); =Send(); =}", Show(diffLines));
+        var changed = diffLines.Single(l => l.Op == Op.Added && l.Text.Contains("empty"));
         // 지금 파일 줄 번호
         Assert.Equal((null, 14), (changed.Before, changed.After));
         // 기준 파일 줄 번호
-        Assert.Equal(12, diff.Single(l => l.Op == Op.Removed).Before);
-        Assert.Equal((2, 1), Count(diff));
+        Assert.Equal(12, diffLines.Single(l => l.Op == Op.Removed).Before);
+        Assert.Equal((2, 1), Count(diffLines));
     }
 
     [Fact]
     public void 들여쓰기만_바뀐_줄은_같은_줄()
     {
-        var diff = Compare(["  a();", "b( x );"], 1, ["\ta();", "b( x );"], 1);
-        Assert.All(diff, l => Assert.Equal(Op.Same, l.Op));
+        var diffLines = Compare(["  a();", "b( x );"], 1, ["\ta();", "b( x );"], 1);
+        Assert.All(diffLines, l => Assert.Equal(Op.Same, l.Op));
         Assert.Equal("+x", Show(Compare([], 1, ["x"], 1)));
         Assert.Equal("-x", Show(Compare(["x"], 1, [], 1)));
     }
@@ -71,7 +71,8 @@ public class FlowDiffTests
         var g1 = new TraceGraph();
         var g2 = new TraceGraph();
         var before = Fn("b", "F", "f.cpp", code: "{ a(); }");
-        Assert.False(SnapshotComparer.BodyChanged(g1, before, g2, Fn("a", "F", "f.cpp", code: "{\n  a(); // 설명\n}")));
-        Assert.True(SnapshotComparer.BodyChanged(g1, before, g2, Fn("a", "F", "f.cpp", code: "{ a(); b(); }")));
+        Assert.False(
+            SnapshotComparer.HasBodyChanged(g1, before, g2, Fn("a", "F", "f.cpp", code: "{\n  a(); // 설명\n}")));
+        Assert.True(SnapshotComparer.HasBodyChanged(g1, before, g2, Fn("a", "F", "f.cpp", code: "{ a(); b(); }")));
     }
 }

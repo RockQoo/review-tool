@@ -36,11 +36,11 @@ public static class SnapshotStore
 
     public static IReadOnlyList<Snapshot> List(WorkPaths paths)
     {
-        var result = new List<Snapshot>();
+        var snapshots = new List<Snapshot>();
         var dir = DirectoryPath(paths);
         if (!System.IO.Directory.Exists(dir))
         {
-            return result;
+            return snapshots;
         }
         foreach (var file in System.IO.Directory.EnumerateFiles(dir, "*.json"))
         {
@@ -48,11 +48,11 @@ public static class SnapshotStore
             var id = Path.GetFileNameWithoutExtension(file);
             if (ReadAnalyzedAt(file) is { } at)
             {
-                result.Add(new Snapshot(id, Label(id, at), at));
+                snapshots.Add(new Snapshot(id, Label(id, at), at));
             }
         }
         // 직전 분석이 맨 앞, 나머지는 최신순
-        return result.OrderBy(s => s.Id == PreviousId ? 0 : 1).ThenByDescending(s => s.AnalyzedAt).ToList();
+        return snapshots.OrderBy(s => s.Id == PreviousId ? 0 : 1).ThenByDescending(s => s.AnalyzedAt).ToList();
     }
 
     public static TraceGraph? Load(WorkPaths paths, string id) =>
@@ -69,10 +69,10 @@ public static class SnapshotStore
         try
         {
             using var stream = File.OpenRead(file);
-            var buffer = new Byte[Math.Min(stream.Length, 4096)];
-            var read = stream.Read(buffer, 0, buffer.Length);
+            var headBytes = new Byte[Math.Min(stream.Length, 4096)];
+            var read = stream.Read(headBytes, 0, headBytes.Length);
             var reader =
-                new System.Text.Json.Utf8JsonReader(buffer.AsSpan(0, read), isFinalBlock: read == stream.Length,
+                new System.Text.Json.Utf8JsonReader(headBytes.AsSpan(0, read), isFinalBlock: read == stream.Length,
                                                     state: default);
             while (reader.Read())
             {
