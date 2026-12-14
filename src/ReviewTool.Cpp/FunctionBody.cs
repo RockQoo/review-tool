@@ -4,10 +4,11 @@ namespace ReviewTool.Cpp;
 // 완전한 C++ 파서가 아니라 화면에 코드를 보여 주기 위한 근사치다. 문자열·문자·주석은 건너뛴다.
 public static partial class FunctionBody
 {
-    public sealed record Span(int StartLine, int EndLine, bool HasBody); // 1부터 세는 줄
+    // 1부터 세는 줄
+    public sealed record Span(Int32 StartLine, Int32 EndLine, bool HasBody);
 
     // nameLine0/nameCol 은 0부터 센 이름 위치.
-    public static Span Find(string[] lines, int nameLine0, int nameCol, int maxBackLines = 3)
+    public static Span Find(string[] lines, Int32 nameLine0, Int32 nameCol, Int32 maxBackLines = 3)
     {
         if (nameLine0 < 0 || nameLine0 >= lines.Length)
         {
@@ -19,8 +20,10 @@ public static partial class FunctionBody
         var line = nameLine0;
         var col = nameCol;
         var state = new ScanState();
-        var sawParams = false;     // 매개변수 목록 ')' 를 지났나
-        var inInitList = false;    // 그 뒤 ':' 를 만나 생성자 초기화 목록 안인가
+        // 매개변수 목록 ')' 를 지났나
+        var sawParams = false;
+        // 그 뒤 ':' 를 만나 생성자 초기화 목록 안인가
+        var inInitList = false;
 
         // 1) 이름 뒤에서 본문 '{' 를 찾는다. 괄호 밖의 ';' 가 먼저 나오면 선언뿐이다.
         while (line < lines.Length)
@@ -80,7 +83,7 @@ public static partial class FunctionBody
 
     // 이름 뒤 괄호 안의 매개변수 "타입"만 뽑는다(이름·기본값·공백 차이 제거). 오버로드를 가르는 용도라 근사치다.
     // 예: "(const Common::C2ZMove& packet, int n = 0)" -> ["const Common::C2ZMove&", "int"]
-    public static List<string>? ParameterTypes(string[] lines, int nameLine0, int nameCol)
+    public static List<string>? ParameterTypes(string[] lines, Int32 nameLine0, Int32 nameCol)
     {
         if (nameLine0 < 0 || nameLine0 >= lines.Length)
         {
@@ -138,7 +141,8 @@ public static partial class FunctionBody
     }
 
     private static readonly HashSet<string> TypeKeywords =
-        ["int", "char", "bool", "float", "double", "long", "short", "unsigned", "signed", "void", "auto", "const", "volatile"];
+        ["int", "char", "bool", "float", "double", "long", "short", "unsigned", "signed", "void", "auto", "const",
+         "volatile"];
 
     private static IEnumerable<string> SplitTopLevel(string s)
     {
@@ -163,7 +167,7 @@ public static partial class FunctionBody
         yield return s[start..];
     }
 
-    private static int TopLevelIndexOf(string s, char c)
+    private static Int32 TopLevelIndexOf(string s, char c)
     {
         var depth = 0;
         for (var i = 0; i < s.Length; i++)
@@ -184,7 +188,8 @@ public static partial class FunctionBody
         return -1;
     }
 
-    [System.Text.RegularExpressions.GeneratedRegex(@"//[^\n]*|/\*.*?\*/", System.Text.RegularExpressions.RegexOptions.Singleline)]
+    [System.Text.RegularExpressions.GeneratedRegex(@"//[^\n]*|/\*.*?\*/",
+                                                   System.Text.RegularExpressions.RegexOptions.Singleline)]
     private static partial System.Text.RegularExpressions.Regex CommentRegex();
 
     [System.Text.RegularExpressions.GeneratedRegex(@"\s+")]
@@ -195,14 +200,15 @@ public static partial class FunctionBody
     private static partial System.Text.RegularExpressions.Regex TrailingName();
 
     // 반환형이나 template<> 가 윗줄에 있는 경우를 포함한다.
-    private static int ExtendBackward(string[] lines, int nameLine0, int maxBackLines)
+    private static Int32 ExtendBackward(string[] lines, Int32 nameLine0, Int32 maxBackLines)
     {
         var start = nameLine0;
         for (var i = 0; i < maxBackLines && start > 0; i++)
         {
             var prev = lines[start - 1].Trim();
             if (prev.Length == 0 || prev.EndsWith(';') || prev.EndsWith('}') || prev.EndsWith('{') ||
-                prev.StartsWith("//", StringComparison.Ordinal) || prev.StartsWith('#') || prev.EndsWith("*/", StringComparison.Ordinal) || prev.EndsWith(':'))
+                prev.StartsWith("//", StringComparison.Ordinal) || prev.StartsWith('#') ||
+                prev.EndsWith("*/", StringComparison.Ordinal) || prev.EndsWith(':'))
             {
                 break;
             }
@@ -211,7 +217,7 @@ public static partial class FunctionBody
         return start;
     }
 
-    private static (int Line, int Col) MatchBrace(string[] lines, int line, int col, ref ScanState state)
+    private static (Int32 Line, Int32 Col) MatchBrace(string[] lines, Int32 line, Int32 col, ref ScanState state)
     {
         var depth = 0;
         while (line < lines.Length)
@@ -242,12 +248,12 @@ public static partial class FunctionBody
         return (-1, -1);
     }
 
-    private static bool IsScope(string text, int col) =>
+    private static bool IsScope(string text, Int32 col) =>
         (col + 1 < text.Length && text[col + 1] == ':') || (col > 0 && text[col - 1] == ':');
 
     private static bool IsIdentifierEnd(char c) => char.IsLetterOrDigit(c) || c is '_' or '>';
 
-    private static char PrevNonSpace(string[] lines, int line, int col)
+    private static char PrevNonSpace(string[] lines, Int32 line, Int32 col)
     {
         for (var l = line; l >= 0 && l > line - 3; l--)
         {
@@ -269,7 +275,7 @@ public static partial class FunctionBody
         private bool inBlockComment_;
 
         // 건너뛸 문자면 col 을 그 끝으로 옮기고 true.
-        public bool Skip(string text, ref int col)
+        public bool Skip(string text, ref Int32 col)
         {
             if (inBlockComment_)
             {

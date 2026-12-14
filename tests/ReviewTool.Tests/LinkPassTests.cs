@@ -6,11 +6,12 @@ namespace ReviewTool.Tests;
 public class LinkPassTests
 {
     [Theory]
-    [InlineData("    gatewayDispatcher_.Register(this, &BasicProcessor::HandleClientConnected);", 41, "gatewayDispatcher_")]
+    [InlineData("    gatewayDispatcher_.Register(this, &BasicProcessor::HandleClientConnected);", 41,
+                "gatewayDispatcher_")]
     [InlineData("    Table().Register(&PlayerStreamHandler::HandleMove);", 22, "Table()")]
     [InlineData("    router->Add(&A::B);", 18, "router")]
     [InlineData("    Register(&A::B);", 14, null)]
-    public void 등록_줄의_받는_쪽(string line, int handlerColumn, string? expected) =>
+    public void 등록_줄의_받는_쪽(string line, Int32 handlerColumn, string? expected) =>
         Assert.Equal(expected, LinkPass.RegistrationReceiver(line, handlerColumn));
 
     [Theory]
@@ -32,18 +33,23 @@ public class LinkPassTests
         var root = Directory.CreateTempSubdirectory("rt-link").FullName;
         try
         {
-            File.WriteAllText(Path.Combine(root, "a.cpp"), "void A::OnPacket()\n{\n    dispatcher_.Dispatch(id, s, p);\n}\n");
+            File.WriteAllText(Path.Combine(root, "a.cpp"),
+                              "void A::OnPacket()\n{\n    dispatcher_.Dispatch(id, s, p);\n}\n");
             var g = new TraceGraph();
-            foreach (var (id, name) in new[] { ("on", "A::OnPacket"), ("d", "Packet::Dispatcher::Dispatch"), ("h1", "A::HandleX"), ("h2", "B::HandleY"), ("h3", "A::HandleZ") })
+            foreach (var (id, name) in new[] { ("on", "A::OnPacket"), ("d", "Packet::Dispatcher::Dispatch"),
+                                              ("h1", "A::HandleX"), ("h2", "B::HandleY"), ("h3", "A::HandleZ") })
             {
                 g.Nodes[id] = new TraceNode { Id = id, Name = name };
             }
-            g.Edges.Add(new TraceEdge { From = "on", To = "d", CallSites = [new SourceRef { File = "a.cpp", Line = 3 }] });
+            g.Edges.Add(
+                new TraceEdge { From = "on", To = "d", CallSites = [new SourceRef { File = "a.cpp", Line = 3 }] });
             var regs = new List<LinkPass.Registration>
             {
                 new("dispatcher_", "a.cpp", "h1"),
-                new("dispatcher_", "b.cpp", "h2"),      // 다른 파일 → 안 이음
-                new("otherDispatcher_", "a.cpp", "h3"), // 다른 받는 쪽 → 안 이음
+                // 다른 파일 → 안 이음
+                new("dispatcher_", "b.cpp", "h2"),
+                // 다른 받는 쪽 → 안 이음
+                new("otherDispatcher_", "a.cpp", "h3"),
             };
             var config = new TargetConfig { Root = root };
 

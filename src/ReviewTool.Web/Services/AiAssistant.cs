@@ -29,10 +29,14 @@ public sealed class AiAssistant(ILogger<AiAssistant> logger)
         }
         var psi = new ProcessStartInfo(provider.Executable)
         {
-            UseShellExecute = false, CreateNoWindow = true,
-            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
             StandardInputEncoding = new System.Text.UTF8Encoding(false),
-            StandardOutputEncoding = System.Text.Encoding.UTF8, StandardErrorEncoding = System.Text.Encoding.UTF8,
+            StandardOutputEncoding = System.Text.Encoding.UTF8,
+            StandardErrorEncoding = System.Text.Encoding.UTF8,
             WorkingDirectory = Directory.Exists(workingDirectory) ? workingDirectory : Path.GetTempPath(),
         };
         // 인자는 고정값만. 질문·코드는 표준 입력으로 넘긴다(명령줄로 해석될 일이 없게).
@@ -84,7 +88,8 @@ public sealed class AiAssistant(ILogger<AiAssistant> logger)
         }
     }
 
-    private static async Task PumpAsync(Process process, string prompt, Provider provider, ChannelWriter<AiEvent> writer,
+    private static async Task PumpAsync(Process process, string prompt, Provider provider,
+                                        ChannelWriter<AiEvent> writer,
                                  Queue<string> stderr, CancellationToken ct)
     {
         // 취소는 프로세스를 끝내는 것(reg)으로 처리한다. 작업 시작·출력 읽기에 토큰을 넘기면 취소 예외가 나서
@@ -184,7 +189,9 @@ public sealed class AiAssistant(ILogger<AiAssistant> logger)
     private static List<Provider> Detect()
     {
         var list = new List<Provider>();
-        var path = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator).Where(d => d.Length > 0).ToList();
+        var path =
+            (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator).Where(d => d.Length > 0)
+                .ToList();
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         path.Add(Path.Combine(home, ".local", "bin"));
 
@@ -196,8 +203,10 @@ public sealed class AiAssistant(ILogger<AiAssistant> logger)
             list.Add(new Provider("claude", "Claude Code", claude,
             [
                 "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
-                "--tools", "Read,Grep,Glob",          // 읽기 도구만
-                "--strict-mcp-config",                // 사용자 MCP 서버는 붙이지 않는다
+                // 읽기 도구만
+                "--tools", "Read,Grep,Glob",
+                // 사용자 MCP 서버는 붙이지 않는다
+                "--strict-mcp-config",
                 "--no-session-persistence",
             ], AiStreamParser.ParseClaude));
         }
@@ -208,16 +217,20 @@ public sealed class AiAssistant(ILogger<AiAssistant> logger)
         {
             var dir = Path.GetDirectoryName(codexCmd)!;
             var script = Path.Combine(dir, "node_modules", "@openai", "codex", "bin", "codex.js");
-            var node = File.Exists(Path.Combine(dir, "node.exe")) ? Path.Combine(dir, "node.exe") : Find(OperatingSystem.IsWindows() ? "node.exe" : "node");
+            var node = File.Exists(Path.Combine(dir, "node.exe"))
+                ? Path.Combine(dir, "node.exe")
+                : Find(OperatingSystem.IsWindows() ? "node.exe" : "node");
             if (OperatingSystem.IsWindows() && File.Exists(script) && node is not null)
             {
                 list.Add(new Provider("codex", "Codex", node,
-                    [script, "exec", "--json", "--sandbox", "read-only", "--skip-git-repo-check", "-"], AiStreamParser.ParseCodex));
+                    [script, "exec", "--json", "--sandbox", "read-only", "--skip-git-repo-check", "-"],
+                    AiStreamParser.ParseCodex));
             }
             else if (!OperatingSystem.IsWindows())
             {
                 list.Add(new Provider("codex", "Codex", codexCmd,
-                    ["exec", "--json", "--sandbox", "read-only", "--skip-git-repo-check", "-"], AiStreamParser.ParseCodex));
+                    ["exec", "--json", "--sandbox", "read-only", "--skip-git-repo-check", "-"],
+                    AiStreamParser.ParseCodex));
             }
         }
         return list;

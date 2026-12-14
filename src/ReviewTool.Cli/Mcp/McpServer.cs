@@ -10,7 +10,8 @@ public sealed class McpServer(McpTools tools, TextReader input, TextWriter outpu
     public const string DefaultProtocolVersion = "2025-06-18";
 
     // 한글을 XXXX 로 바꾸지 않는다(크기·가독성). 줄바꿈은 그대로 이스케이프되어 한 줄 한 메시지가 유지된다.
-    private static readonly JsonSerializerOptions Json = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+    private static readonly JsonSerializerOptions Json =
+        new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     public async Task RunAsync(CancellationToken cancellationToken)
     {
@@ -51,7 +52,9 @@ public sealed class McpServer(McpTools tools, TextReader input, TextWriter outpu
         if (!msg.ContainsKey("method"))
         {
             // 응답은 무시한다(우리는 요청을 보내지 않는다). 둘 다 아니면 잘못된 요청.
-            return msg.ContainsKey("result") || msg.ContainsKey("error") || !hasId ? null : Error(id, -32600, "method 가 없습니다");
+            return msg.ContainsKey("result") || msg.ContainsKey("error") || !hasId
+                ? null
+                : Error(id, -32600, "method 가 없습니다");
         }
         if (msg["method"] is not JsonValue m || !m.TryGetValue<string>(out var method))
         {
@@ -59,7 +62,8 @@ public sealed class McpServer(McpTools tools, TextReader input, TextWriter outpu
         }
         if (!hasId)
         {
-            return null;   // 알림(notifications/initialized 등): 성공이든 실패든 답하지 않는다. 도구도 실행하지 않는다.
+            // 알림(notifications/initialized 등): 성공이든 실패든 답하지 않는다. 도구도 실행하지 않는다.
+            return null;
         }
         try
         {
@@ -94,14 +98,17 @@ public sealed class McpServer(McpTools tools, TextReader input, TextWriter outpu
             ["instructions"] =
                 "C++ 서버 코드의 정적 분석 결과(진입점=패킷 핸들러, 호출 트리, 코드, 호출 근거)를 조회한다. " +
                 "list_targets 로 대상을 고르고, get_entrypoints/find_functions 로 함수 id 를 찾은 뒤 " +
-                "get_flow(트리) · get_source(코드) · get_flow_context(진입점부터의 경로 전체) · get_impact(영향받는 패킷) · compare(수정 전후)를 쓴다. " +
+                "get_flow(트리) · get_source(코드) · get_flow_context(진입점부터의 경로 전체) · " +
+                "get_impact(영향받는 패킷) · compare(수정 전후)를 쓴다. " +
                 "결과의 \"추정\" 연결과 \"멈춤\"(정의 없음·범위 밖 등)은 확인되지 않은 부분이다.",
         };
     }
 
     private JsonObject Call(JsonObject? p)
     {
-        var name = p?["name"] is JsonValue v && v.TryGetValue<string>(out var s) ? s : throw new ArgumentException("name 이 없습니다");
+        var name = p?["name"] is JsonValue v && v.TryGetValue<string>(out var s)
+            ? s
+            : throw new ArgumentException("name 이 없습니다");
         var args = p?["arguments"] as JsonObject ?? new JsonObject();
         string text;
         var isError = false;
@@ -114,7 +121,8 @@ public sealed class McpServer(McpTools tools, TextReader input, TextWriter outpu
             text = ex.Message;
             isError = true;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or
+                                   InvalidDataException)
         {
             log.WriteLine($"[mcp] {name} 실패: {ex}");
             text = $"실패: {ex.Message}";
@@ -127,7 +135,7 @@ public sealed class McpServer(McpTools tools, TextReader input, TextWriter outpu
         };
     }
 
-    private static JsonObject Error(JsonNode? id, int code, string message) => new()
+    private static JsonObject Error(JsonNode? id, Int32 code, string message) => new()
     {
         ["jsonrpc"] = "2.0",
         ["id"] = id,

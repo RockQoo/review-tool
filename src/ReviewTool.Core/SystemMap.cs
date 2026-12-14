@@ -3,12 +3,13 @@ namespace ReviewTool.Core;
 // 전체 흐름도: 프로세스 × 클래스 지도. 클래스 사이 호출을 묶고, 프로세스를 넘는 패킷을 따로 잇는다.
 public static class SystemMap
 {
-    public sealed record ClassBox(string Id, string Process, int Functions, int Entries);
+    public sealed record ClassBox(string Id, string Process, Int32 Functions, Int32 Entries);
 
     // Kind: call(정적 호출), guess(등록·메시지 추정 연결), packet(다른 프로세스로 보낸 패킷)
-    public sealed record Link(string From, string To, string Kind, int Count, IReadOnlyList<string> Keys);
+    public sealed record Link(string From, string To, string Kind, Int32 Count, IReadOnlyList<string> Keys);
 
-    public sealed record Result(IReadOnlyList<string> Processes, IReadOnlyList<ClassBox> Classes, IReadOnlyList<Link> Links);
+    public sealed record Result(IReadOnlyList<string> Processes, IReadOnlyList<ClassBox> Classes,
+                                IReadOnlyList<Link> Links);
 
     // 클래스 이름: Ns::Class::Method → Ns::Class. 클래스 밖 함수는 [상대 경로].
     public static string ClassOf(TraceNode node)
@@ -23,7 +24,8 @@ public static class SystemMap
         {
             return name[..cut];
         }
-        return "[" + node.File + "]";   // 프로세스마다 있는 main.cpp 가 합쳐지지 않게 경로째
+        // 프로세스마다 있는 main.cpp 가 합쳐지지 않게 경로째
+        return "[" + node.File + "]";
     }
 
     // 화면용 짧은 이름: Ns::Class → Class, [Server/Zone/main.cpp] → [main.cpp]
@@ -61,11 +63,12 @@ public static class SystemMap
         var classes = classOf.GroupBy(kv => kv.Value).Select(g =>
         {
             var process = g.Select(kv => processes.OfFile(graph.Nodes[kv.Key].File))
-                .GroupBy(p => p).OrderByDescending(x => x.Count()).ThenBy(x => x.Key, StringComparer.Ordinal).First().Key;
+                .GroupBy(p => p).OrderByDescending(x => x.Count()).ThenBy(x => x.Key, StringComparer.Ordinal).First()
+                .Key;
             return new ClassBox(g.Key, process, g.Count(), g.Count(kv => entryNodes.Contains(kv.Key)));
         }).OrderBy(c => c.Process, StringComparer.Ordinal).ThenBy(c => c.Id, StringComparer.Ordinal).ToList();
 
-        var links = new Dictionary<(string, string, string), (int Count, SortedSet<string> Keys)>();
+        var links = new Dictionary<(string, string, string), (Int32 Count, SortedSet<string> Keys)>();
         void Add(string from, string to, string kind, string? key)
         {
             if (from == to)
@@ -92,7 +95,8 @@ public static class SystemMap
         }
         var cross = graph.Channels.Where(c => c.CrossProcess).Select(c => c.Name).ToHashSet();
         var receivers = graph.Messages.Where(m => m.Role == MessageRole.Receive && cross.Contains(m.Channel))
-            .GroupBy(m => (m.Channel, m.Key)).ToDictionary(g => g.Key, g => g.Select(m => m.NodeId).Distinct().ToList());
+            .GroupBy(m => (m.Channel, m.Key))
+            .ToDictionary(g => g.Key, g => g.Select(m => m.NodeId).Distinct().ToList());
         foreach (var s in graph.Messages.Where(m => m.Role == MessageRole.Send && cross.Contains(m.Channel)))
         {
             if (!classOf.TryGetValue(s.NodeId, out var from))
@@ -107,8 +111,12 @@ public static class SystemMap
                 }
             }
         }
-        var result = links.Select(kv => new Link(kv.Key.Item1, kv.Key.Item2, kv.Key.Item3, kv.Value.Count, [.. kv.Value.Keys])).ToList();
-        var names = classes.Select(c => c.Process).Distinct().OrderBy(p => p.Length == 0).ThenBy(p => p, StringComparer.Ordinal).ToList();
+        var result =
+            links.Select(kv => new Link(kv.Key.Item1, kv.Key.Item2, kv.Key.Item3, kv.Value.Count, [.. kv.Value.Keys]))
+                .ToList();
+        var names =
+            classes.Select(c => c.Process).Distinct().OrderBy(p => p.Length == 0).ThenBy(p => p, StringComparer.Ordinal)
+                .ToList();
         return new Result(names, classes, result);
     }
 

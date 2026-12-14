@@ -133,17 +133,22 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
                 continue;
             }
             var g = loaded.Value.Graph;
-            sb.Append("- 언어 ").Append(g.Language).Append(" · 분석 ").Append(g.AnalyzedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture))
-              .Append(" · 진입점 ").Append(g.EntryPoints.Count).Append(" · 함수 ").Append(g.Nodes.Count).Append(" · 호출 ").Append(g.Edges.Count).Append('\n');
+            sb.Append("- 언어 ").Append(g.Language).Append(" · 분석 ")
+              .Append(g.AnalyzedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture))
+              .Append(" · 진입점 ").Append(g.EntryPoints.Count).Append(" · 함수 ").Append(g.Nodes.Count).Append(" · 호출 ")
+              .Append(g.Edges.Count).Append('\n');
             sb.Append("- 신선도: ").Append(FreshnessText(config, g)).Append('\n');
             var snaps = SnapshotStore.List(Paths(config));
             if (snaps.Count > 0)
             {
-                sb.Append("- 비교 기준: ").Append(string.Join(", ", snaps.Select(s => $"{s.Id}({s.AnalyzedAt.ToLocalTime():MM-dd HH:mm})"))).Append('\n');
+                sb.Append("- 비교 기준: ")
+                    .Append(string.Join(", ", snaps.Select(s => $"{s.Id}({s.AnalyzedAt.ToLocalTime():MM-dd HH:mm})")))
+                    .Append('\n');
             }
             if (g.Diagnostics.Count > 0)
             {
-                sb.Append("- 못 본 것 ").Append(g.Diagnostics.Count).Append("개: ").Append(string.Join(" / ", g.Diagnostics.Take(3))).Append('\n');
+                sb.Append("- 못 본 것 ").Append(g.Diagnostics.Count).Append("개: ")
+                    .Append(string.Join(" / ", g.Diagnostics.Take(3))).Append('\n');
             }
             sb.Append('\n');
         }
@@ -164,7 +169,8 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
             return r.State switch
             {
                 FreshnessState.Fresh => "최신",
-                FreshnessState.Stale => $"바뀜 {r.Count}개 — 결과의 코드·줄 번호가 지금과 다를 수 있음 ({string.Join(", ", r.Changed.Concat(r.Added).Take(5))})",
+                FreshnessState.Stale => $"바뀜 {r.Count}개 — 결과의 코드·줄 번호가 지금과 다를 수 있음 " +
+                    $"({string.Join(", ", r.Changed.Concat(r.Added).Take(5))})",
                 _ => "확인 불가: " + r.Reason,
             };
         }
@@ -190,7 +196,8 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
             sb.Append("## ").Append(group.Key).Append('\n');
             foreach (var e in group)
             {
-                sb.Append("- ").Append(e.Label).Append("  [").Append(EntryKind.Label(EntryKind.Of(e))).Append("]  id=").Append(e.NodeId)
+                sb.Append("- ").Append(e.Label).Append("  [").Append(EntryKind.Label(EntryKind.Of(e))).Append("]  id=")
+                  .Append(e.NodeId)
                   .Append("  등록 ").Append(e.RegisteredAt).Append('\n');
             }
         }
@@ -206,10 +213,11 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
         }
         var entries = t.G.EntryPoints.Select(e => e.NodeId).ToHashSet();
         return string.Join('\n', found.Select(n =>
-            $"- {n.Name}{(n.Kind == NodeKind.External ? "  [범위 밖]" : $"  {n.File}:{n.StartLine}")}{(entries.Contains(n.Id) ? "  [진입점]" : "")}  id={n.Id}"));
+            $"- {n.Name}{(n.Kind == NodeKind.External ? "  [범위 밖]" : $"  {n.File}:{n.StartLine}")}" +
+            $"{(entries.Contains(n.Id) ? "  [진입점]" : "")}  id={n.Id}"));
     }
 
-    private static string Flow((TraceGraph G, TraceIndex I) t, string function, int depth)
+    private static string Flow((TraceGraph G, TraceIndex I) t, string function, Int32 depth)
     {
         var node = Resolve(t.G, function);
         return TraceQueries.CallTreeText(t.G, t.I, node.Id, depth, maxLines: 400) +
@@ -225,7 +233,8 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
         {
             return sb.Append("분석 범위 밖 함수라 코드가 없습니다.\n").ToString();
         }
-        sb.Append(n.File).Append(':').Append(n.StartLine).Append('-').Append(n.EndLine).Append("  id=").Append(n.Id).Append("\n\n```\n")
+        sb.Append(n.File).Append(':').Append(n.StartLine).Append('-').Append(n.EndLine).Append("  id=").Append(n.Id)
+          .Append("\n\n```\n")
           .Append(TraceQueries.NumberedCode(t.G, t.I, n)).Append("```\n");
         if (n.Stop is { } stop && stop != StopReason.External)
         {
@@ -233,20 +242,23 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
         }
         foreach (var im in n.Implementations)
         {
-            sb.Append("구현 후보(추정): ").Append(im.Name).Append(' ').Append(im.File).Append(':').Append(im.Line).Append('\n');
+            sb.Append("구현 후보(추정): ").Append(im.Name).Append(' ').Append(im.File).Append(':').Append(im.Line)
+                .Append('\n');
         }
         var callers = t.I.Callers.GetValueOrDefault(n.Id) ?? [];
         sb.Append("\n부르는 곳 ").Append(callers.Count).Append("개\n");
         foreach (var c in callers)
         {
             var cn = t.G.Nodes[c];
-            sb.Append("- ").Append(cn.Name).Append("  ").Append(cn.File).Append(':').Append(string.Join(",", t.I.CallLines(c, n.Id)))
+            sb.Append("- ").Append(cn.Name).Append("  ").Append(cn.File).Append(':')
+              .Append(string.Join(",", t.I.CallLines(c, n.Id)))
               .Append("  id=").Append(c).Append('\n');
         }
         return sb.ToString();
     }
 
-    private static string FlowContextText((TraceGraph G, TraceIndex I) t, string function, string? entry, bool includeCode)
+    private static string FlowContextText((TraceGraph G, TraceIndex I) t, string function, string? entry,
+                                          bool includeCode)
     {
         var target = Resolve(t.G, function);
         List<string>? path;
@@ -270,7 +282,8 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
         var n = Resolve(t.G, function);
         var r = ImpactAnalyzer.Analyze(t.G, n.Id);
         var sb = new StringBuilder();
-        sb.Append(n.Name).Append(" 을(를) 바꾸면 영향받는 진입점 ").Append(r.Entries.Count).Append("개 (거슬러 올라간 함수 ").Append(r.CallerCount).Append("개)\n\n");
+        sb.Append(n.Name).Append(" 을(를) 바꾸면 영향받는 진입점 ").Append(r.Entries.Count).Append("개 (거슬러 올라간 함수 ")
+            .Append(r.CallerCount).Append("개)\n\n");
         foreach (var e in r.Entries)
         {
             sb.Append("- ").Append(e.Entry.Label).Append(" · ").Append(e.Entry.Group).Append(": ")
@@ -330,7 +343,8 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
             sb.Append("## ").Append(ProcessMap.Display(p)).Append('\n');
             foreach (var c in map.Classes.Where(c => c.Process == p))
             {
-                sb.Append("- ").Append(c.Id).Append("  함수 ").Append(c.Functions).Append(c.Entries > 0 ? $", 진입점 {c.Entries}" : "").Append('\n');
+                sb.Append("- ").Append(c.Id).Append("  함수 ").Append(c.Functions)
+                    .Append(c.Entries > 0 ? $", 진입점 {c.Entries}" : "").Append('\n');
             }
             sb.Append('\n');
         }
@@ -338,7 +352,8 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
         sb.Append("## 프로세스를 넘는 패킷 ").Append(packets.Count).Append("개\n");
         foreach (var l in packets)
         {
-            sb.Append("- ").Append(l.From).Append(" → ").Append(l.To).Append(": ").Append(string.Join(", ", l.Keys)).Append('\n');
+            sb.Append("- ").Append(l.From).Append(" → ").Append(l.To).Append(": ").Append(string.Join(", ", l.Keys))
+                .Append('\n');
         }
         var calls = map.Links.Where(l => l.Kind != "packet").OrderByDescending(l => l.Count).Take(100).ToList();
         sb.Append("\n## 클래스 사이 호출 (많은 순, 최대 100)\n");
@@ -370,7 +385,8 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
         }
         var type = found[0];
         var sb = new StringBuilder();
-        sb.Append("# ").Append(type.Kind).Append(' ').Append(type.Name).Append("  (").Append(type.File).Append(':').Append(type.Line).Append(")\n");
+        sb.Append("# ").Append(type.Kind).Append(' ').Append(type.Name).Append("  (").Append(type.File).Append(':')
+            .Append(type.Line).Append(")\n");
         if (type.Bases.Count > 0)
         {
             sb.Append("부모: ").Append(string.Join(", ", type.Bases)).Append('\n');
@@ -386,11 +402,13 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
             sb.Append("- ").Append(m.Kind == "field" ? "필드 " : m.Kind == "ctor" ? "생성자 " : "메서드 ")
               .Append(m.Name).Append(m.Detail.Length > 0 ? "  : " + m.Detail : "").Append('\n');
         }
-        var functions = t.G.Nodes.Values.Where(n => SystemMap.ClassOf(n) == type.Name).OrderBy(n => n.StartLine).ToList();
+        var functions =
+            t.G.Nodes.Values.Where(n => SystemMap.ClassOf(n) == type.Name).OrderBy(n => n.StartLine).ToList();
         sb.Append("\n## 분석된 함수 ").Append(functions.Count).Append("개\n");
         foreach (var f in functions)
         {
-            sb.Append("- ").Append(f.Name).Append("  ").Append(f.File).Append(':').Append(f.StartLine).Append("  id=").Append(f.Id).Append('\n');
+            sb.Append("- ").Append(f.Name).Append("  ").Append(f.File).Append(':').Append(f.StartLine).Append("  id=")
+                .Append(f.Id).Append('\n');
         }
         return sb.ToString();
     }
@@ -422,8 +440,11 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
                      ?? throw new ToolException($"기준 {baseline} 이 없습니다. list_targets 의 비교 기준을 보세요.");
         var r = SnapshotComparer.Compare(before, t.G);
         var sb = new StringBuilder();
-        sb.Append("기준 ").Append(baseline).Append(" (").Append(before.AnalyzedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)).Append(") → 지금 (")
-          .Append(t.G.AnalyzedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)).Append(")\n");
+        sb.Append("기준 ").Append(baseline).Append(" (")
+          .Append(before.AnalyzedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture))
+          .Append(") → 지금 (")
+          .Append(t.G.AnalyzedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture))
+          .Append(")\n");
         foreach (var w in r.ConditionWarnings)
         {
             sb.Append("! ").Append(w).Append('\n');
@@ -471,7 +492,8 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
 
     private List<string> TargetNames() =>
         Directory.Exists(targetsDirectory)
-            ? Directory.EnumerateFiles(targetsDirectory, "*.json").Select(f => Path.GetFileNameWithoutExtension(f)!).Order().ToList()
+            ? Directory.EnumerateFiles(targetsDirectory, "*.json").Select(f => Path.GetFileNameWithoutExtension(f)!)
+                  .Order().ToList()
             : [];
 
     private TargetConfig LoadConfig(string name)
@@ -488,7 +510,9 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
     {
         var log = ReviewLog.Load(ReviewLog.PathOf(Paths(LoadConfig(name))));
         var sb = new StringBuilder("# 검토 기록: ").Append(name).Append("\n\n");
-        var marked = t.G.Nodes.Values.Where(n => log.StateOf(n) != ReviewLog.State.None).OrderBy(n => n.Name, StringComparer.Ordinal).ToList();
+        var marked =
+            t.G.Nodes.Values.Where(n => log.StateOf(n) != ReviewLog.State.None)
+                .OrderBy(n => n.Name, StringComparer.Ordinal).ToList();
         if (marked.Count == 0)
         {
             sb.Append("- 표시한 함수가 없습니다(화면의 코드 칸에서 \"확인\"·\"보류\").\n");
@@ -502,22 +526,26 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
                 _ => "다시 봐야 함(표시 뒤 본문이 바뀜)",
             };
             var note = log.Find(n)?.Note ?? "";
-            sb.Append("- [").Append(state).Append("] `").Append(n.Name).Append("` ").Append(n.File).Append(':').Append(n.StartLine)
+            sb.Append("- [").Append(state).Append("] `").Append(n.Name).Append("` ").Append(n.File).Append(':')
+              .Append(n.StartLine)
               .Append(note.Length > 0 ? " — " + note : "").Append('\n');
         }
         if (entry is not null)
         {
             var e = ResolveEntry(t.G, entry);
             var (done, total) = log.Progress(t.G, t.I, e.Id);
-            sb.Append("\n## ").Append(EntryTitle(t.G, e)).Append(": 확인 ").Append(done).Append('/').Append(total).Append("\n\n");
+            sb.Append("\n## ").Append(EntryTitle(t.G, e)).Append(": 확인 ").Append(done).Append('/').Append(total)
+                .Append("\n\n");
             var seen = new HashSet<string> { e.Id };
             var queue = new Queue<string>(seen);
             while (queue.Count > 0)
             {
                 var id = queue.Dequeue();
-                if (t.G.Nodes.TryGetValue(id, out var n) && n.Kind != NodeKind.External && log.StateOf(n) != ReviewLog.State.Checked)
+                if (t.G.Nodes.TryGetValue(id, out var n) && n.Kind != NodeKind.External &&
+                    log.StateOf(n) != ReviewLog.State.Checked)
                 {
-                    sb.Append("- 남음: `").Append(n.Name).Append("` ").Append(n.File).Append(':').Append(n.StartLine).Append('\n');
+                    sb.Append("- 남음: `").Append(n.Name).Append("` ").Append(n.File).Append(':').Append(n.StartLine)
+                        .Append('\n');
                 }
                 foreach (var c in t.I.ChildrenOf(id).Where(c => seen.Add(c.To)))
                 {
@@ -565,7 +593,8 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
         // 설정의 root 를 다른 저장소로 바꾼 뒤 재분석 전이면, 옛 저장소의 결과를 이 대상의 것으로 내주지 않는다
         if (!SameRoot(graph.RootDirectory, config.Root))
         {
-            throw new ToolException($"대상 {name} 의 설정 폴더({config.Root})와 분석 결과의 폴더({graph.RootDirectory})가 다릅니다. 재분석이 필요합니다.");
+            throw new ToolException($"대상 {name} 의 설정 폴더({config.Root})와 분석 결과의 폴더({graph.RootDirectory})" +
+                "가 다릅니다. 재분석이 필요합니다.");
         }
         return (graph, index!);
     }
@@ -575,7 +604,9 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
         try
         {
             return string.Equals(Path.GetFullPath(a).TrimEnd('\\', '/'), Path.GetFullPath(b).TrimEnd('\\', '/'),
-                                 OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+                                 OperatingSystem.IsWindows()
+                                     ? StringComparison.OrdinalIgnoreCase
+                                     : StringComparison.Ordinal);
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
         {
@@ -597,8 +628,9 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
             0 => throw new ToolException($"함수 {function} 을(를) 찾지 못했습니다. find_functions 로 찾아 보세요."),
             1 => found[0],
             // FindFunctions 는 이름이 정확히 같은 것이 있으면 그것만 준다: 여럿이면 오버로드나 파일별 static 함수
-            _ => throw new ToolException($"{function} 에 맞는 함수가 여러 개입니다. id 로 지정하세요:\n" +
-                                      string.Join('\n', found.Select(n => $"- {n.Name}  {n.File}:{n.StartLine}  id={n.Id}"))),
+            _ => throw new ToolException(
+                $"{function} 에 맞는 함수가 여러 개입니다. id 로 지정하세요:\n" +
+                string.Join('\n', found.Select(n => $"- {n.Name}  {n.File}:{n.StartLine}  id={n.Id}"))),
         };
     }
 
@@ -629,10 +661,11 @@ public sealed class McpTools(string targetsDirectory, string dataRoot)
 
     private static string Req(JsonObject a, string key) => Opt(a, key) ?? throw new ToolException($"{key} 인자가 필요합니다.");
 
-    private static int? Int(JsonObject a, string key) =>
-        a[key] is JsonValue v ? v.TryGetValue<int>(out var i) ? i : v.TryGetValue<double>(out var d) ? (int)d
-            : v.TryGetValue<string>(out var s) && int.TryParse(s, out var p) ? p : null : null;
+    private static Int32? Int(JsonObject a, string key) =>
+        a[key] is JsonValue v ? v.TryGetValue<Int32>(out var i) ? i : v.TryGetValue<double>(out var d) ? (Int32)d
+            : v.TryGetValue<string>(out var s) && Int32.TryParse(s, out var p) ? p : null : null;
 
     private static bool? Bool(JsonObject a, string key) =>
-        a[key] is JsonValue v ? v.TryGetValue<bool>(out var b) ? b : v.TryGetValue<string>(out var s) && bool.TryParse(s, out var p) ? p : null : null;
+        a[key] is JsonValue v ? v.TryGetValue<bool>(out var b) ? b
+            : v.TryGetValue<string>(out var s) && bool.TryParse(s, out var p) ? p : null : null;
 }

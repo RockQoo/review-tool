@@ -20,9 +20,9 @@ public static class ShareReport
         public bool Journey { get; set; } = true;
         public bool Summary { get; set; } = true;
         public bool Checks { get; set; } = true;
-        public int TreeDepth { get; set; } = 3;
+        public Int32 TreeDepth { get; set; } = 3;
         // 진입점을 전부 넣을 때 너무 길어지지 않게
-        public int MaxEntries { get; set; } = 60;
+        public Int32 MaxEntries { get; set; } = 60;
     }
 
     public static string Build(TraceGraph graph, TraceIndex index, Options options, Checks.Report? checks = null)
@@ -39,8 +39,11 @@ public static class ShareReport
 
         var sb = new StringBuilder();
         sb.Append("# 흐름 보고서: ").Append(graph.TargetName).Append("\n\n");
-        sb.Append("- 분석: ").Append(graph.AnalyzedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)).Append(" · 언어 ").Append(graph.Language)
-          .Append(" · 진입점 ").Append(graph.EntryPoints.Count).Append(" · 함수 ").Append(graph.Nodes.Count).Append(" · 호출 ").Append(graph.Edges.Count).Append('\n');
+        sb.Append("- 분석: ")
+          .Append(graph.AnalyzedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture))
+          .Append(" · 언어 ").Append(graph.Language)
+          .Append(" · 진입점 ").Append(graph.EntryPoints.Count).Append(" · 함수 ").Append(graph.Nodes.Count).Append(" · 호출 ")
+          .Append(graph.Edges.Count).Append('\n');
         sb.Append("- 이 보고서: 진입점 ").Append(shown.Count).Append('개')
           .Append(entries.Count > shown.Count ? $" (전체 {entries.Count}개 중 앞 {shown.Count}개)" : "")
           .Append(" · 소스 본문 ").Append(options.IncludeSource ? "포함" : "뺌")
@@ -54,7 +57,9 @@ public static class ShareReport
             {
                 sb.Append("| ").Append(Cell(r.Rule.Name)).Append(" | ")
                   .Append(r.State switch { RuleState.Off => "꺼짐", RuleState.Error => "오류", _ => "돌았음" }).Append(" | ")
-                  .Append(r.State == RuleState.Ran ? r.Count + (r.Cut ? $" (상한 {Core.Checks.MaxFindingsPerRule}개에서 자름)" : "") : "-").Append(" |\n");
+                  .Append(r.State == RuleState.Ran
+                              ? r.Count + (r.Cut ? $" (상한 {Core.Checks.MaxFindingsPerRule}개에서 자름)" : "")
+                              : "-").Append(" |\n");
             }
             // 진입점과 무관한 지적(#include 등)은 여기서 한 번만
             var global = checks.Findings.Where(f => f.Entries.Count == 0).ToList();
@@ -69,7 +74,8 @@ public static class ShareReport
         {
             var node = graph.Nodes[entry.NodeId];
             sb.Append("\n---\n\n## ").Append(entry.Label).Append("  (").Append(entry.Group).Append(")\n\n");
-            sb.Append("- 함수: `").Append(node.Name).Append("` ").Append(node.File).Append(':').Append(node.StartLine).Append('\n');
+            sb.Append("- 함수: `").Append(node.Name).Append("` ").Append(node.File).Append(':').Append(node.StartLine)
+                .Append('\n');
             sb.Append("- 진입점 근거: ").Append(entry.RegisteredAt).Append(" (").Append(entry.Detector).Append(")\n");
             if (options.IncludeSource && node.Code.Length > 0)
             {
@@ -98,7 +104,8 @@ public static class ShareReport
                     foreach (var i in summary.Items)
                     {
                         var caller = graph.Nodes[i.CallerId];
-                        sb.Append(' ', Math.Min(i.Depth, 8) * 2).Append("- [").Append(string.Join(", ", i.Tags)).Append("] ")
+                        sb.Append(' ', Math.Min(i.Depth, 8) * 2).Append("- [").Append(string.Join(", ", i.Tags))
+                          .Append("] ")
                           .Append(i.CalleeId.Length > 0 ? graph.Nodes[i.CalleeId].Name : $"{caller.Name} 본문")
                           .Append("  (").Append(caller.File).Append(':').Append(i.Line).Append(')');
                         if (options.IncludeSource && i.LineText.Length > 0)
@@ -131,19 +138,20 @@ public static class ShareReport
     }
 
     // 공유용 트리: 분석 범위 안 함수만, 내부 id 없이. 추정 연결·멈춘 이유·이미 펼친 함수는 표시한다.
-    private static string Tree(TraceGraph graph, TraceIndex index, string rootId, int maxDepth, int maxLines = 120)
+    private static string Tree(TraceGraph graph, TraceIndex index, string rootId, Int32 maxDepth, Int32 maxLines = 120)
     {
         var sb = new StringBuilder();
         var lines = 0;
         var expanded = new HashSet<string>();
-        void Walk(string id, int depth, TraceEdge? via)
+        void Walk(string id, Int32 depth, TraceEdge? via)
         {
             if (lines >= maxLines)
             {
                 return;
             }
             var n = graph.Nodes[id];
-            sb.Append(' ', depth * 2).Append("- ").Append(n.Name).Append("  (").Append(n.File).Append(':').Append(n.StartLine).Append(')');
+            sb.Append(' ', depth * 2).Append("- ").Append(n.Name).Append("  (").Append(n.File).Append(':')
+                .Append(n.StartLine).Append(')');
             if (via is not null && TraceQueries.IsGuess(via))
             {
                 sb.Append("  [").Append(TraceQueries.ResolutionText(via.Resolution)).Append(']');
@@ -160,7 +168,8 @@ public static class ShareReport
             }
             sb.Append('\n');
             var children = index.ChildrenOf(id)
-                .Where(e => graph.Nodes.TryGetValue(e.To, out var c) && c.Kind != NodeKind.External && !TraceQueries.IsAddressOnly(graph, e))
+                .Where(e => graph.Nodes.TryGetValue(e.To, out var c) && c.Kind != NodeKind.External &&
+                       !TraceQueries.IsAddressOnly(graph, e))
                 .GroupBy(e => e.To).Select(g => g.First()).ToList();
             if (depth >= maxDepth)
             {
@@ -191,13 +200,14 @@ public static class ShareReport
         "지적이 없다는 것은 \"찾지 못했다\"는 뜻이지 \"문제없다\"는 뜻이 아니다.",
     ];
 
-    private const int MaxFindingsShown = 50;
+    private const Int32 MaxFindingsShown = 50;
 
     private static void AppendFindings(StringBuilder sb, List<Checks.Finding> findings, bool includeSource)
     {
         foreach (var f in findings.Take(MaxFindingsShown))
         {
-            sb.Append("- **").Append(f.Rule).Append("** ").Append(f.Title).Append(" · 확실도 ").Append(Core.Checks.CertaintyText(f.Certainty))
+            sb.Append("- **").Append(f.Rule).Append("** ").Append(f.Title).Append(" · 확실도 ")
+              .Append(Core.Checks.CertaintyText(f.Certainty))
               .Append(" · ").Append(f.Site).Append('\n');
             foreach (var e in f.Evidence.Take(5))
             {
@@ -211,7 +221,8 @@ public static class ShareReport
         }
         if (findings.Count > MaxFindingsShown)
         {
-            sb.Append("- … 외 ").Append(findings.Count - MaxFindingsShown).Append("개는 생략(전체는 화면의 점검 보기나 review-tool check)\n");
+            sb.Append("- … 외 ").Append(findings.Count - MaxFindingsShown)
+                .Append("개는 생략(전체는 화면의 점검 보기나 review-tool check)\n");
         }
     }
 

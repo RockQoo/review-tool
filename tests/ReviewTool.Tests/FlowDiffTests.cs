@@ -7,20 +7,24 @@ namespace ReviewTool.Tests;
 public class FlowDiffTests
 {
     private static string Show(IEnumerable<Line> lines) =>
-        string.Join(" ", lines.Select(l => (l.Op switch { Op.Added => "+", Op.Removed => "-", _ => "=" }) + l.Text.Trim()));
+        string.Join(" ",
+                    lines.Select(l => (l.Op switch { Op.Added => "+", Op.Removed => "-", _ => "=" }) + l.Text.Trim()));
 
     [Fact]
     public void 바뀐_줄은_지운_줄_다음_더한_줄로()
     {
         var before = new[] { "void F()", "{", "    if (!ok)", "        return;", "    Send();", "}" };
-        var after = new[] { "void F()", "{", "    if (!ok || empty)", "        return;", "    Log();", "    Send();", "}" };
+        var after =
+            new[] { "void F()", "{", "    if (!ok || empty)", "        return;", "    Log();", "    Send();", "}" };
 
         var diff = Compare(before, 10, after, 12);
 
         Assert.Equal("=void F() ={ -if (!ok) +if (!ok || empty) =return; +Log(); =Send(); =}", Show(diff));
         var changed = diff.Single(l => l.Op == Op.Added && l.Text.Contains("empty"));
-        Assert.Equal((null, 14), (changed.Before, changed.After));                              // 지금 파일 줄 번호
-        Assert.Equal(12, diff.Single(l => l.Op == Op.Removed).Before);                         // 기준 파일 줄 번호
+        // 지금 파일 줄 번호
+        Assert.Equal((null, 14), (changed.Before, changed.After));
+        // 기준 파일 줄 번호
+        Assert.Equal(12, diff.Single(l => l.Op == Op.Removed).Before);
         Assert.Equal((2, 1), Count(diff));
     }
 
@@ -49,10 +53,15 @@ public class FlowDiffTests
             baseline.Nodes[n.Id] = n;
         }
 
-        Assert.Equal("b2", SnapshotComparer.Counterpart(baseline, Fn("a", "Zone::Fanout", "Zone.cpp", "(int, int)"))?.Id);   // 오버로드는 시그니처로
-        Assert.Equal("b4", SnapshotComparer.Counterpart(baseline, Fn("a", "Helper", "B.cpp"))?.Id);                          // 같은 이름 여럿이면 같은 파일
-        Assert.Null(SnapshotComparer.Counterpart(baseline, Fn("a", "Helper", "C.cpp")));                                     // 확실하지 않으면 없음
-        Assert.Equal("b5", SnapshotComparer.Counterpart(baseline, Fn("a", "Only", "Moved.cpp"))?.Id);                        // 하나뿐이면 파일이 달라도
+        // 오버로드는 시그니처로
+        Assert.Equal("b2",
+                     SnapshotComparer.Counterpart(baseline, Fn("a", "Zone::Fanout", "Zone.cpp", "(int, int)"))?.Id);
+        // 같은 이름 여럿이면 같은 파일
+        Assert.Equal("b4", SnapshotComparer.Counterpart(baseline, Fn("a", "Helper", "B.cpp"))?.Id);
+        // 확실하지 않으면 없음
+        Assert.Null(SnapshotComparer.Counterpart(baseline, Fn("a", "Helper", "C.cpp")));
+        // 하나뿐이면 파일이 달라도
+        Assert.Equal("b5", SnapshotComparer.Counterpart(baseline, Fn("a", "Only", "Moved.cpp"))?.Id);
         Assert.Null(SnapshotComparer.Counterpart(baseline, Fn("a", "New", "X.cpp")));
     }
 

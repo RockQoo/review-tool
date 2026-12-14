@@ -6,10 +6,10 @@ namespace ReviewTool.Core;
 public static class SourceFiles
 {
     public static IEnumerable<string> Enumerate(string root, Func<string, bool> fileFilter,
-                                                IReadOnlyList<string>? exclude = null, int maxDepth = int.MaxValue)
+                                                IReadOnlyList<string>? exclude = null, Int32 maxDepth = Int32.MaxValue)
     {
         var excludeRegex = (exclude ?? []).Select(GlobMatcher.ToRegex).ToArray();
-        var stack = new Stack<(string Dir, int Depth)>();
+        var stack = new Stack<(string Dir, Int32 Depth)>();
         stack.Push((root, 0));
         while (stack.Count > 0)
         {
@@ -44,10 +44,10 @@ public static class SourceFiles
         }
     }
 
-    public static IEnumerable<string> Directories(string root, int maxDepth, IReadOnlyList<string>? exclude = null)
+    public static IEnumerable<string> Directories(string root, Int32 maxDepth, IReadOnlyList<string>? exclude = null)
     {
         var excludeRegex = (exclude ?? []).Select(GlobMatcher.ToRegex).ToArray();
-        var queue = new Queue<(string Dir, int Depth)>();
+        var queue = new Queue<(string Dir, Int32 Depth)>();
         queue.Enqueue((root, 0));
         while (queue.Count > 0)
         {

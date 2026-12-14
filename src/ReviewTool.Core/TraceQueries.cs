@@ -12,8 +12,9 @@ public sealed class TraceIndex
     public TraceIndex(TraceGraph graph)
     {
         children_ = graph.Edges.GroupBy(e => e.From).ToDictionary(g => g.Key,
-            g => g.OrderBy(e => e.CallSites.Count > 0 ? e.CallSites.Min(s => s.Line) : int.MaxValue).ToList());
-        Callers = graph.Edges.GroupBy(e => e.To).ToDictionary(g => g.Key, g => g.Select(e => e.From).Distinct().ToList());
+            g => g.OrderBy(e => e.CallSites.Count > 0 ? e.CallSites.Min(s => s.Line) : Int32.MaxValue).ToList());
+        Callers =
+            graph.Edges.GroupBy(e => e.To).ToDictionary(g => g.Key, g => g.Select(e => e.From).Distinct().ToList());
     }
 
     public Dictionary<string, List<string>> Callers { get; }
@@ -21,7 +22,7 @@ public sealed class TraceIndex
     public List<TraceEdge> ChildrenOf(string id) => children_.GetValueOrDefault(id) ?? None;
 
     // from 본문에서 to 를 부른 줄들
-    public IEnumerable<int> CallLines(string from, string to) =>
+    public IEnumerable<Int32> CallLines(string from, string to) =>
         ChildrenOf(from).Where(e => e.To == to).SelectMany(e => e.CallSites).Select(s => s.Line).Distinct().Order();
 }
 
@@ -49,16 +50,16 @@ public static class TraceQueries
     public static bool IsGuess(TraceEdge e) => e.Resolution != "Static";
 
     // 호출의 첫 줄(소스 순서 기준). 호출 위치가 없으면 null.
-    public static int? FirstLine(TraceEdge e) => e.CallSites.Count > 0 ? e.CallSites.Min(s => s.Line) : null;
+    public static Int32? FirstLine(TraceEdge e) => e.CallSites.Count > 0 ? e.CallSites.Min(s => s.Line) : null;
 
     // 한 문장에서 이어 부른 호출(a().b()->c())을 한 덩어리로 보이게, 첫 줄이 같은 이웃 호출을 묶는다.
     // children 은 소스 순서(TraceIndex.ChildrenOf)라고 본다. 둘 이상일 때만 Line 이 있고, 하나면 Line = null.
     // 추정 연결(등록·메시지)은 실제 호출이 아니므로 묶지 않고 따로 둔다(점선 표시가 묶음 전체로 번지지 않게).
-    public static List<(int? Line, List<TraceEdge> Edges)> GroupByLine(IEnumerable<TraceEdge> children)
+    public static List<(Int32? Line, List<TraceEdge> Edges)> GroupByLine(IEnumerable<TraceEdge> children)
     {
-        var groups = new List<(int? Line, List<TraceEdge> Edges)>();
+        var groups = new List<(Int32? Line, List<TraceEdge> Edges)>();
         List<TraceEdge>? run = null;
-        int? runLine = null;
+        Int32? runLine = null;
         void Flush()
         {
             if (run is { Count: > 0 })
@@ -103,7 +104,8 @@ public static class TraceQueries
         var pattern = new System.Text.RegularExpressions.Regex(
             $@"&\s*(?:\w+::)*{System.Text.RegularExpressions.Regex.Escape(name)}\b(?!\s*\()");
         var lines = from.Code.Split('\n');
-        return edge.CallSites.All(s => s.Line - from.StartLine is var i && i >= 0 && i < lines.Length && pattern.IsMatch(lines[i]));
+        return edge.CallSites.All(s => s.Line - from.StartLine is var i && i >= 0 && i < lines.Length &&
+                                  pattern.IsMatch(lines[i]));
     }
 
     public static string ResolutionHint(string resolution) => resolution switch
@@ -115,7 +117,7 @@ public static class TraceQueries
 
     // id 그대로, 이름 정확히, "::이름" 으로 끝남, 이름 일부(대소문자 무시) 순으로 찾는다.
     // 정확히 하나로 정해지면 그 하나, 아니면 후보들.
-    public static IReadOnlyList<TraceNode> FindFunctions(TraceGraph graph, string query, int limit = 20)
+    public static IReadOnlyList<TraceNode> FindFunctions(TraceGraph graph, string query, Int32 limit = 20)
     {
         query = query.Trim();
         if (query.Length == 0)
@@ -134,7 +136,8 @@ public static class TraceQueries
                      n => n.Name.Contains(query, StringComparison.OrdinalIgnoreCase),
                  })
         {
-            var found = nodes.Where(match).OrderBy(n => n.Kind == NodeKind.External).ThenBy(n => n.Name, StringComparer.Ordinal)
+            var found = nodes.Where(match).OrderBy(n => n.Kind == NodeKind.External)
+                             .ThenBy(n => n.Name, StringComparer.Ordinal)
                              .ThenBy(n => n.File, StringComparer.Ordinal).Take(limit).ToList();
             if (found.Count > 0)
             {
@@ -159,7 +162,7 @@ public static class TraceQueries
             if (id == targetId)
             {
                 var path = new List<string>();
-                for (string? cur = id; cur is not null; cur = prev[cur])
+                for (var cur = id; cur is not null; cur = prev[cur])
                 {
                     path.Add(cur);
                 }
@@ -178,14 +181,16 @@ public static class TraceQueries
     }
 
     // 들여쓴 호출 트리 텍스트. 이미 위에서 펼친 함수는 다시 펼치지 않는다(재귀·공유 호출).
-    public static string CallTreeText(TraceGraph graph, TraceIndex index, string rootId, int maxDepth = 4, int maxLines = 300)
+    public static string CallTreeText(TraceGraph graph, TraceIndex index, string rootId, Int32 maxDepth = 4,
+                                      Int32 maxLines = 300)
     {
         var sb = new StringBuilder();
-        var expandedAt = new Dictionary<string, int>();   // 자식을 실제로 펼친 깊이
+        // 자식을 실제로 펼친 깊이
+        var expandedAt = new Dictionary<string, Int32>();
         var lines = 0;
         var cut = false;
 
-        void Walk(string id, int depth, TraceEdge? via)
+        void Walk(string id, Int32 depth, TraceEdge? via)
         {
             if (lines >= maxLines)
             {
@@ -212,7 +217,8 @@ public static class TraceQueries
             }
             if (n.Implementations.Count > 0)
             {
-                sb.Append("  [구현 후보(추정): ").Append(string.Join(", ", n.Implementations.Select(i => i.Name))).Append(']');
+                sb.Append("  [구현 후보(추정): ").Append(string.Join(", ", n.Implementations.Select(i => i.Name)))
+                    .Append(']');
             }
             var children = index.ChildrenOf(id);
             // 같은 깊이나 더 얕은 곳에서 이미 자식을 펼쳤으면 반복하지 않는다(재귀·공유 호출).
@@ -231,7 +237,8 @@ public static class TraceQueries
             }
             if (cutHere)
             {
-                sb.Append(' ', (depth + 1) * 2).Append("… (깊이 ").Append(maxDepth).Append(" 에서 자름, 호출 ").Append(children.Count).Append("개)\n");
+                sb.Append(' ', (depth + 1) * 2).Append("… (깊이 ").Append(maxDepth).Append(" 에서 자름, 호출 ")
+                    .Append(children.Count).Append("개)\n");
                 lines++;
                 return;
             }
@@ -254,9 +261,9 @@ public static class TraceQueries
     }
 
     // 줄 번호를 붙인 코드. 호출이 있는 줄 끝에 "// → 부른 함수" 를 단다.
-    public static string NumberedCode(TraceGraph graph, TraceIndex index, TraceNode node, ISet<int>? highlight = null)
+    public static string NumberedCode(TraceGraph graph, TraceIndex index, TraceNode node, ISet<Int32>? highlight = null)
     {
-        var calls = new Dictionary<int, List<string>>();
+        var calls = new Dictionary<Int32, List<string>>();
         foreach (var e in index.ChildrenOf(node.Id))
         {
             foreach (var s in e.CallSites)
@@ -276,7 +283,8 @@ public static class TraceQueries
         {
             var no = node.StartLine + i;
             sb.Append(highlight?.Contains(no) == true ? '>' : ' ')
-              .Append(no.ToString(CultureInfo.InvariantCulture).PadLeft(width)).Append(" | ").Append(lines[i].TrimEnd('\r'));
+              .Append(no.ToString(CultureInfo.InvariantCulture).PadLeft(width)).Append(" | ")
+              .Append(lines[i].TrimEnd('\r'));
             if (calls.TryGetValue(no, out var names))
             {
                 sb.Append("    // → ").Append(string.Join(", ", names));

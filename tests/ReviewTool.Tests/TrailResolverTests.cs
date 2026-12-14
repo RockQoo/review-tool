@@ -8,7 +8,7 @@ namespace ReviewTool.Tests;
 // clangd 가 없는 PC 에서 C++ 쪽은 아무것도 하지 않고 통과한다.
 public class TrailResolverTests
 {
-    private static (int Line, int Col) Find(string file, string lineText, string token)
+    private static (Int32 Line, Int32 Col) Find(string file, string lineText, string token)
     {
         var lines = File.ReadAllLines(file);
         var i = Array.FindIndex(lines, l => l.Contains(lineText, StringComparison.Ordinal));
@@ -35,7 +35,14 @@ public class TrailResolverTests
             Name = "trail",
             Root = fixture,
             Include = ["Src/**"],
-            Cpp = new CppOptions { Clangd = clangd, CompileFrom = "flags", Standard = "c++20", DetectMsvc = false, IndexTimeoutSeconds = 120 },
+            Cpp = new CppOptions
+            {
+                Clangd = clangd,
+                CompileFrom = "flags",
+                Standard = "c++20",
+                DetectMsvc = false,
+                IndexTimeoutSeconds = 120
+            },
         };
         var resolver = new ClangdDefinitionResolver(config, new WorkPaths(data, "trail"));
         try
@@ -58,14 +65,16 @@ public class TrailResolverTests
 
             // 형식
             (l, c) = Find(game, "Stats before", "Stats");
-            var stats = Assert.Single((await resolver.ResolveAsync("Src/Game.cpp", l, c, CancellationToken.None)).Targets);
+            var stats =
+                Assert.Single((await resolver.ResolveAsync("Src/Game.cpp", l, c, CancellationToken.None)).Targets);
             Assert.Equal(DefinitionKind.Type, stats.Kind);
             Assert.Equal("Src/Unit.h", stats.File);
             Assert.True(stats.HasBody);
 
             // 필드
             (l, c) = Find(game, "unit.stats_", "stats_");
-            var field = Assert.Single((await resolver.ResolveAsync("Src/Game.cpp", l, c, CancellationToken.None)).Targets);
+            var field =
+                Assert.Single((await resolver.ResolveAsync("Src/Game.cpp", l, c, CancellationToken.None)).Targets);
             Assert.Equal(DefinitionKind.Field, field.Kind);
             Assert.Equal("Unit::stats_", field.Name);
             Assert.False(field.HasBody);
@@ -81,13 +90,15 @@ public class TrailResolverTests
             // 범위 밖 헤더(include: Src/**) → 외부 정의(절대 경로)
             var unit = Path.Combine(fixture, "Src", "Unit.cpp");
             (l, c) = Find(unit, "ext::Clamp", "Clamp");
-            var ext = Assert.Single((await resolver.ResolveAsync("Src/Unit.cpp", l, c, CancellationToken.None)).Targets);
+            var ext =
+                Assert.Single((await resolver.ResolveAsync("Src/Unit.cpp", l, c, CancellationToken.None)).Targets);
             Assert.True(ext.External);
             Assert.EndsWith(Path.Combine("Lib", "Ext.h"), ext.File);
 
             // 키워드는 정의가 없다
             (l, c) = Find(game, "void Update", "void");
-            Assert.Equal(DefinitionStatus.NotFound, (await resolver.ResolveAsync("Src/Game.cpp", l, c, CancellationToken.None)).Status);
+            Assert.Equal(DefinitionStatus.NotFound,
+                         (await resolver.ResolveAsync("Src/Game.cpp", l, c, CancellationToken.None)).Status);
 
             // 대상 저장소에는 아무것도 쓰지 않는다(컴파일 옵션·색인은 data 쪽)
             Assert.False(File.Exists(Path.Combine(fixture, "compile_commands.json")));
@@ -107,7 +118,9 @@ public class TrailResolverTests
         var root = Directory.CreateTempSubdirectory("rt-trail-cs").FullName;
         try
         {
-            File.WriteAllText(Path.Combine(root, "App.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup></Project>");
+            File.WriteAllText(Path.Combine(root, "App.csproj"),
+                "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>Exe</OutputType>" +
+                "</PropertyGroup></Project>");
             File.WriteAllText(Path.Combine(root, "Game.cs"), """
                 namespace Demo;
 

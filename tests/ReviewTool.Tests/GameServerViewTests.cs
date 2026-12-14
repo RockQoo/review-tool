@@ -6,7 +6,7 @@ namespace ReviewTool.Tests;
 // 3단계: 메시지 찾기(MessagePass), 패킷 여정(Journey), 흐름 요약, 전체 흐름도, 묶음(프로세스) 이름.
 public class GameServerViewTests
 {
-    private static List<(int, string)> Body(int start, string code) =>
+    private static List<(Int32, string)> Body(Int32 start, string code) =>
         code.Split('\n').Select((t, i) => (start + i, t)).ToList();
 
     [Fact]
@@ -28,7 +28,8 @@ public class GameServerViewTests
         var sites = MessagePass.Scan(MessageChannel.DefaultPacket(), node, body);
 
         var sends = sites.Where(s => s.Role == MessageRole.Send).Select(s => (s.Key, s.Site.Line, s.How)).ToList();
-        Assert.Equal([("W2ZLeave", 14, "변수 타입"), ("W2GRelay", 15, "직접")], sends);   // 받은 인자(C2SLogin)·주석은 아님
+        // 받은 인자(C2SLogin)·주석은 아님
+        Assert.Equal([("W2ZLeave", 14, "변수 타입"), ("W2GRelay", 15, "직접")], sends);
         var receive = Assert.Single(sites, s => s.Role == MessageRole.Receive);
         Assert.Equal(("C2ZMove", 18, "case"), (receive.Key, receive.Site.Line, receive.How));
     }
@@ -44,26 +45,45 @@ public class GameServerViewTests
     private static TraceGraph TwoHops()
     {
         var g = new TraceGraph { Channels = [new ChannelInfo { Name = "패킷", CrossProcess = true }] };
-        void Node(string id, string name, string file, int start, int lines) =>
+        void Node(string id, string name, string file, Int32 start, Int32 lines) =>
             g.Nodes[id] = new TraceNode
             {
-                Id = id, Name = name, File = file, StartLine = start, EndLine = start + lines - 1, Kind = NodeKind.Method,
-                Code = string.Join('\n', Enumerable.Range(0, lines).Select(i => i == 0 ? $"void {name}()" : "    x();")),
+                Id = id,
+                Name = name,
+                File = file,
+                StartLine = start,
+                EndLine = start + lines - 1,
+                Kind = NodeKind.Method,
+                Code = string.Join('\n',
+                                   Enumerable.Range(0, lines).Select(i => i == 0 ? $"void {name}()" : "    x();")),
             };
         Node("G", "Gate::OnPacket", "Gate/Src/Gate.cpp", 10, 5);
         Node("W", "World::HandleRelay", "World/Src/World.cpp", 20, 15);
         Node("S", "Zone::Stream", "Zone/Src/Zone.cpp", 40, 10);
         Node("A", "Player::HandleMove", "Zone/Src/Player.cpp", 60, 5);
         Node("B", "Player::HandleChat", "Zone/Src/Player.cpp", 70, 5);
-        void Entry(string id, string label, string group, int line) =>
-            g.EntryPoints.Add(new EntryPoint { NodeId = id, Label = label, Group = group, RegisteredAt = new SourceRef { File = g.Nodes[id].File, Line = line } });
+        void Entry(string id, string label, string group, Int32 line) =>
+            g.EntryPoints.Add(new EntryPoint
+            {
+                NodeId = id,
+                Label = label,
+                Group = group,
+                RegisteredAt = new SourceRef { File = g.Nodes[id].File, Line = line }
+            });
         Entry("G", "OnPacket", "Gate / Gate", 10);
         Entry("W", "G2WRelay", "World / World", 5);
         Entry("A", "C2ZMove", "Zone / Player", 3);
         Entry("B", "C2ZChat", "Zone / Player", 4);
-        void Msg(string id, string key, MessageRole role, int line, string how) =>
-            g.Messages.Add(new MessageSite { Channel = "패킷", Key = key, Role = role, NodeId = id, How = how,
-                                             Site = new SourceRef { File = g.Nodes[id].File, Line = line } });
+        void Msg(string id, string key, MessageRole role, Int32 line, string how) =>
+            g.Messages.Add(new MessageSite
+            {
+                Channel = "패킷",
+                Key = key,
+                Role = role,
+                NodeId = id,
+                How = how,
+                Site = new SourceRef { File = g.Nodes[id].File, Line = line }
+            });
         Msg("G", "G2WRelay", MessageRole.Send, 12, "직접");
         Msg("W", "G2WRelay", MessageRole.Receive, 5, "등록");
         Msg("W", "W2ZA", MessageRole.Send, 25, "직접");
@@ -72,8 +92,18 @@ public class GameServerViewTests
         Msg("S", "W2ZB", MessageRole.Receive, 45, "case");
         Msg("A", "C2ZMove", MessageRole.Receive, 3, "등록");
         Msg("B", "C2ZChat", MessageRole.Receive, 4, "등록");
-        g.Edges.Add(new TraceEdge { From = "S", To = "A", CallSites = [new SourceRef { File = "Zone/Src/Zone.cpp", Line = 43 }] });
-        g.Edges.Add(new TraceEdge { From = "S", To = "B", CallSites = [new SourceRef { File = "Zone/Src/Zone.cpp", Line = 47 }] });
+        g.Edges.Add(new TraceEdge
+        {
+            From = "S",
+            To = "A",
+            CallSites = [new SourceRef { File = "Zone/Src/Zone.cpp", Line = 43 }]
+        });
+        g.Edges.Add(new TraceEdge
+        {
+            From = "S",
+            To = "B",
+            CallSites = [new SourceRef { File = "Zone/Src/Zone.cpp", Line = 47 }]
+        });
         return g;
     }
 
@@ -85,8 +115,10 @@ public class GameServerViewTests
         var up = journey.Build("A").Upstream;
 
         Assert.Equal(("A", "C2ZMove"), (up.NodeId, up.Key));
-        var stream = Assert.Single(up.Children);              // C2ZMove 는 보낸 곳이 없다 → 부르는 쪽의 받는 곳
-        Assert.Equal(("S", "W2ZA", "Zone"), (stream.NodeId, stream.Key, stream.Process));   // case W2ZA 다음 줄(43)에서 부름
+        // C2ZMove 는 보낸 곳이 없다 → 부르는 쪽의 받는 곳
+        var stream = Assert.Single(up.Children);
+        // case W2ZA 다음 줄(43)에서 부름
+        Assert.Equal(("S", "W2ZA", "Zone"), (stream.NodeId, stream.Key, stream.Process));
         Assert.Null(stream.SenderId);
         Assert.Equal(["S", "A"], stream.Path);
 
@@ -96,7 +128,8 @@ public class GameServerViewTests
 
         var gate = Assert.Single(world.Children);
         Assert.Equal(("G", "", "G2WRelay"), (gate.NodeId, gate.Key, gate.LinkKey));
-        Assert.Equal(JourneyKind.Origin, Assert.Single(gate.Children).Kind);   // 네트워크 수신 함수: 더 위는 범위 밖
+        // 네트워크 수신 함수: 더 위는 범위 밖
+        Assert.Equal(JourneyKind.Origin, Assert.Single(gate.Children).Kind);
     }
 
     [Fact]
@@ -108,7 +141,8 @@ public class GameServerViewTests
 
         var world = Assert.Single(down.Children);
         Assert.Equal(("W", "G2WRelay"), (world.NodeId, world.Key));
-        Assert.Equal(["G"], world.Path);                       // 보낸 함수까지의 경로
+        // 보낸 함수까지의 경로
+        Assert.Equal(["G"], world.Path);
 
         var exit = Assert.Single(world.Children, c => c.Kind == JourneyKind.Exit);
         Assert.Equal("W2CResult", exit.LinkKey);
@@ -126,13 +160,21 @@ public class GameServerViewTests
     {
         var g = TwoHops();
         // Zone.Stream 이 B(C2ZChat) 쪽에서 무언가 보낸다면, W2ZA 로 들어온 여정에는 나오면 안 된다
-        g.Messages.Add(new MessageSite { Channel = "패킷", Key = "Z2WChatOut", Role = MessageRole.Send, NodeId = "B",
-                                         Site = new SourceRef { File = "Zone/Src/Player.cpp", Line = 72 }, How = "직접" });
+        g.Messages.Add(new MessageSite
+        {
+            Channel = "패킷",
+            Key = "Z2WChatOut",
+            Role = MessageRole.Send,
+            NodeId = "B",
+            Site = new SourceRef { File = "Zone/Src/Player.cpp", Line = 72 },
+            How = "직접"
+        });
         var journey = new Journey(g, new TraceIndex(g));
         var text = journey.ToText(journey.Build("G"), "OnPacket");
         Assert.DoesNotContain("Z2WChatOut", text);
         var up = journey.Build("B").Upstream;
-        Assert.Equal("W2ZB", Assert.Single(up.Children).Key);  // B 는 case W2ZB 다음에서 불렸다
+        // B 는 case W2ZB 다음에서 불렸다
+        Assert.Equal("W2ZB", Assert.Single(up.Children).Key);
     }
 
     [Fact]
@@ -148,11 +190,18 @@ public class GameServerViewTests
     public void 함수_주소만_넘긴_줄은_호출이_아니다()
     {
         var g = new TraceGraph();
-        g.Nodes["I"] = new TraceNode { Id = "I", Name = "C::Init", StartLine = 1, Code = "void C::Init()\n{\n    Register(this, &C::Handle);\n    Handle(1);\n}" };
+        g.Nodes["I"] = new TraceNode
+        {
+            Id = "I",
+            Name = "C::Init",
+            StartLine = 1,
+            Code = "void C::Init()\n{\n    Register(this, &C::Handle);\n    Handle(1);\n}"
+        };
         g.Nodes["H"] = new TraceNode { Id = "H", Name = "C::Handle" };
         var reg = new TraceEdge { From = "I", To = "H", CallSites = [new SourceRef { Line = 3 }] };
         Assert.True(TraceQueries.IsAddressOnly(g, reg));
-        reg.CallSites.Add(new SourceRef { Line = 4 });         // 실제 호출도 있으면 호출
+        // 실제 호출도 있으면 호출
+        reg.CallSites.Add(new SourceRef { Line = 4 });
         Assert.False(TraceQueries.IsAddressOnly(g, reg));
     }
 
@@ -161,7 +210,16 @@ public class GameServerViewTests
     {
         var g = new TraceGraph();
         void Node(string id, string name, params string[] tags) =>
-            g.Nodes[id] = new TraceNode { Id = id, Name = name, File = "a.cpp", StartLine = 1, EndLine = 5, Code = "void f()\n{\n    Db::Query(\"usp_x\");\n    Helper();\n}", Tags = [.. tags] };
+            g.Nodes[id] = new TraceNode
+            {
+                Id = id,
+                Name = name,
+                File = "a.cpp",
+                StartLine = 1,
+                EndLine = 5,
+                Code = "void f()\n{\n    Db::Query(\"usp_x\");\n    Helper();\n}",
+                Tags = [.. tags]
+            };
         Node("E", "H::Handle");
         Node("D", "Db::Query", "DB");
         Node("Y", "H::Helper");
@@ -184,7 +242,11 @@ public class GameServerViewTests
         var g = new TraceGraph();
         g.Nodes["E"] = new TraceNode
         {
-            Id = "E", Name = "H::Handle", File = "a.cpp", StartLine = 1, EndLine = 6,
+            Id = "E",
+            Name = "H::Handle",
+            File = "a.cpp",
+            StartLine = 1,
+            EndLine = 6,
             Code = "void f()\n{\n    A();\n    Add(DbCommand{\"dbo.usp_x\"});\n    B();\n}",
             TagLines = [new TaggedLine { Line = 4, Tags = ["DB"] }],
         };
@@ -197,9 +259,15 @@ public class GameServerViewTests
         Assert.Equal([("A", 3), ("", 4), ("B", 5)], r.Items.Select(i => (i.CalleeId, i.Line)).ToList());
         Assert.Contains("- [DB] H::Handle 본문  (a.cpp:4)", FlowSummary.ToText(g, r, "H"));
 
-        var rules = new List<(string, System.Text.RegularExpressions.Regex)> { ("DB", new(TagRule.Defaults().Single(t => t.Name == "DB").Code)) };
-        var lines = MessagePass.TagLines(rules, Body(1, "void f()\n{\n    // \"usp_comment\"\n    Add(DbCommand{\"dbo.usp_x\"});\n}"));
-        Assert.Equal([4], lines.Select(l => l.Line));          // 주석은 빼고
+        var rules = new List<(string, System.Text.RegularExpressions.Regex)>
+        {
+            ("DB", new(TagRule.Defaults().Single(t => t.Name == "DB").Code)),
+        };
+        var lines =
+            MessagePass.TagLines(rules,
+                                 Body(1, "void f()\n{\n    // \"usp_comment\"\n    Add(DbCommand{\"dbo.usp_x\"});\n}"));
+        // 주석은 빼고
+        Assert.Equal([4], lines.Select(l => l.Line));
     }
 
     [Fact]
@@ -208,14 +276,17 @@ public class GameServerViewTests
         var g = TwoHops();
         var map = SystemMap.Build(g, new TraceIndex(g));
         Assert.Equal(["Gate", "World", "Zone"], map.Processes);
-        Assert.Contains(map.Classes, c => c.Id == "Player" && c.Process == "Zone" && c.Functions == 2 && c.Entries == 2);
+        Assert.Contains(map.Classes, c => c.Id == "Player" && c.Process == "Zone" && c.Functions == 2 &&
+                        c.Entries == 2);
         var packet = Assert.Single(map.Links, l => l.Kind == "packet" && l.From == "Gate" && l.To == "World");
         Assert.Equal(["G2WRelay"], packet.Keys);
         Assert.Contains(map.Links, l => l.Kind == "call" && l.From == "Zone" && l.To == "Player" && l.Count == 2);
 
         // Gate 에서 시작한 흐름이 패킷을 타고 World·Zone 까지 간다
-        Assert.Equal(["Gate", "Player", "World", "Zone"], SystemMap.ClassesOnFlow(g, new TraceIndex(g), "G").Order(StringComparer.Ordinal).ToList());
-        Assert.Equal("[x/main.cpp]", SystemMap.ClassOf(new TraceNode { Name = "main", File = "x/main.cpp", Kind = NodeKind.Function }));
+        Assert.Equal(["Gate", "Player", "World", "Zone"],
+                     SystemMap.ClassesOnFlow(g, new TraceIndex(g), "G").Order(StringComparer.Ordinal).ToList());
+        Assert.Equal("[x/main.cpp]",
+                     SystemMap.ClassOf(new TraceNode { Name = "main", File = "x/main.cpp", Kind = NodeKind.Function }));
         Assert.Equal("[main.cpp]", SystemMap.DisplayName("[x/main.cpp]"));
         Assert.Equal("Ns::Box", SystemMap.ClassOf(new TraceNode { Name = "Ns::Box<T>::Get", Kind = NodeKind.Method }));
     }
@@ -234,10 +305,13 @@ public class GameServerViewTests
     public void 묶음은_가장_가까운_빌드_프로젝트_폴더_이름()
     {
         var dirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Server/ZoneServer", "Tool/StressClient" };
-        Assert.Equal("ZoneServer / Player", CppTraceAnalyzer.MakeGroup("Server/ZoneServer/Src/Player/Player.cpp", "Player", "", dirs));
-        Assert.Equal("StressClient / main", CppTraceAnalyzer.MakeGroup("Tool/StressClient/Src/main.cpp", null, "", dirs));
+        Assert.Equal("ZoneServer / Player",
+                     CppTraceAnalyzer.MakeGroup("Server/ZoneServer/Src/Player/Player.cpp", "Player", "", dirs));
+        Assert.Equal("StressClient / main",
+                     CppTraceAnalyzer.MakeGroup("Tool/StressClient/Src/main.cpp", null, "", dirs));
         // 프로젝트 폴더가 없으면 진입점 파일들의 공통 폴더 아래 첫 폴더
-        Assert.Equal("Zone / Player", CppTraceAnalyzer.MakeGroup("Server/Zone/Player.cpp", "Player", "Server/", new HashSet<string>()));
+        Assert.Equal("Zone / Player",
+                     CppTraceAnalyzer.MakeGroup("Server/Zone/Player.cpp", "Player", "Server/", new HashSet<string>()));
         Assert.Equal("Player", CppTraceAnalyzer.MakeGroup("Src/Player.cpp", "Player", "Src/", new HashSet<string>()));
     }
 
@@ -246,8 +320,15 @@ public class GameServerViewTests
     {
         var g = TwoHops();
         g.Channels.Add(new ChannelInfo { Name = "다른 통로", CrossProcess = true });
-        g.Messages.Add(new MessageSite { Channel = "다른 통로", Key = "W2ZA", Role = MessageRole.Receive, NodeId = "B",
-                                         Site = new SourceRef { File = "Zone/Src/Player.cpp", Line = 70 }, How = "등록" });
+        g.Messages.Add(new MessageSite
+        {
+            Channel = "다른 통로",
+            Key = "W2ZA",
+            Role = MessageRole.Receive,
+            NodeId = "B",
+            Site = new SourceRef { File = "Zone/Src/Player.cpp", Line = 70 },
+            How = "등록"
+        });
         var down = new Journey(g, new TraceIndex(g)).Build("W").Downstream;
         Assert.DoesNotContain(down.Children, c => c.NodeId == "B");
         Assert.Contains(down.Children, c => c.NodeId == "S");
@@ -257,8 +338,22 @@ public class GameServerViewTests
     public void 여러_case_에서_부르는_공통_함수는_case_마다_따로_거슬러_올라간다()
     {
         var g = TwoHops();
-        g.Nodes["H"] = new TraceNode { Id = "H", Name = "Zone::Helper", File = "Zone/Src/Zone.cpp", StartLine = 80, EndLine = 82, Kind = NodeKind.Method, Code = "a\nb\nc" };
-        g.Edges.Add(new TraceEdge { From = "S", To = "H", CallSites = [new SourceRef { Line = 42 }, new SourceRef { Line = 46 }] });
+        g.Nodes["H"] = new TraceNode
+        {
+            Id = "H",
+            Name = "Zone::Helper",
+            File = "Zone/Src/Zone.cpp",
+            StartLine = 80,
+            EndLine = 82,
+            Kind = NodeKind.Method,
+            Code = "a\nb\nc"
+        };
+        g.Edges.Add(new TraceEdge
+        {
+            From = "S",
+            To = "H",
+            CallSites = [new SourceRef { Line = 42 }, new SourceRef { Line = 46 }]
+        });
         var up = new Journey(g, new TraceIndex(g)).Build("H").Upstream;
         Assert.Equal(["W2ZA", "W2ZB"], up.Children.Select(c => c.Key).Order(StringComparer.Ordinal));
     }
@@ -267,20 +362,53 @@ public class GameServerViewTests
     public void 여정은_전체_상한을_넘지_않는다()
     {
         var g = new TraceGraph { Channels = [new ChannelInfo { Name = "p", CrossProcess = true }] };
-        g.Nodes["R"] = new TraceNode { Id = "R", Name = "Root::Go", File = "A/r.cpp", StartLine = 1, EndLine = 2, Kind = NodeKind.Method, Code = "x\ny" };
+        g.Nodes["R"] = new TraceNode
+        {
+            Id = "R",
+            Name = "Root::Go",
+            File = "A/r.cpp",
+            StartLine = 1,
+            EndLine = 2,
+            Kind = NodeKind.Method,
+            Code = "x\ny"
+        };
         g.EntryPoints.Add(new EntryPoint { NodeId = "R", Label = "Go", Group = "A / Root" });
         // R 이 X0..X49 를 보내고, 각 Xi 를 받는 함수가 20개씩 → 1000개
         for (var i = 0; i < 50; i++)
         {
-            g.Messages.Add(new MessageSite { Channel = "p", Key = $"X{i}", Role = MessageRole.Send, NodeId = "R", Site = new SourceRef { File = "A/r.cpp", Line = 2 } });
+            g.Messages.Add(new MessageSite
+            {
+                Channel = "p",
+                Key = $"X{i}",
+                Role = MessageRole.Send,
+                NodeId = "R",
+                Site = new SourceRef { File = "A/r.cpp", Line = 2 }
+            });
             for (var j = 0; j < 20; j++)
             {
                 var id = $"H{i}_{j}";
-                g.Nodes[id] = new TraceNode { Id = id, Name = $"B::H{i}_{j}", File = "B/h.cpp", StartLine = 1, EndLine = 1, Kind = NodeKind.Method, Code = "x" };
-                g.Messages.Add(new MessageSite { Channel = "p", Key = $"X{i}", Role = MessageRole.Receive, NodeId = id, How = "등록", Site = new SourceRef { File = "B/h.cpp", Line = 1 } });
+                g.Nodes[id] = new TraceNode
+                {
+                    Id = id,
+                    Name = $"B::H{i}_{j}",
+                    File = "B/h.cpp",
+                    StartLine = 1,
+                    EndLine = 1,
+                    Kind = NodeKind.Method,
+                    Code = "x"
+                };
+                g.Messages.Add(new MessageSite
+                {
+                    Channel = "p",
+                    Key = $"X{i}",
+                    Role = MessageRole.Receive,
+                    NodeId = id,
+                    How = "등록",
+                    Site = new SourceRef { File = "B/h.cpp", Line = 1 }
+                });
             }
         }
-        int Count(JourneyNode n) => 1 + n.Children.Sum(Count);
+        Int32 Count(JourneyNode n) => 1 + n.Children.Sum(Count);
         var r = new Journey(g, new TraceIndex(g)).Build("R");
         Assert.True(Count(r.Downstream) <= Journey.MaxNodes + 5, $"{Count(r.Downstream)}");
         Assert.Equal(JourneyKind.Cut, r.Downstream.Children[^1].Kind);
@@ -294,18 +422,36 @@ public class GameServerViewTests
         {
             var g = new TraceGraph();
             void Node(string id, string name, string file, string code) =>
-                g.Nodes[id] = new TraceNode { Id = id, Name = name, File = file, StartLine = 1, EndLine = code.Split('\n').Length, Kind = NodeKind.Method, Code = code };
+                g.Nodes[id] = new TraceNode
+                {
+                    Id = id,
+                    Name = name,
+                    File = file,
+                    StartLine = 1,
+                    EndLine = code.Split('\n').Length,
+                    Kind = NodeKind.Method,
+                    Code = code
+                };
             Node("A", "A::Send", "AServer/a.cpp", "void A::Send()\n{\n    PushMsg(EMsg::Tick, 1);\n}");
             Node("B", "B::OnTick", "BServer/b.cpp", "void B::OnTick()\n{\n}");
             g.EntryPoints.Add(new EntryPoint { NodeId = "A", Label = "Go", Group = "AServer / A" });
-            g.EntryPoints.Add(new EntryPoint { NodeId = "B", Label = "EMsg::Tick", Group = "BServer / B", Detector = "lane" });
+            g.EntryPoints.Add(
+                new EntryPoint { NodeId = "B", Label = "EMsg::Tick", Group = "BServer / B", Detector = "lane" });
             var config = new TargetConfig
             {
-                Root = root, Tags = [],
-                Channels = [new MessageChannel { Name = "lane", CrossProcess = false, Send = @"\bPushMsg\b", Key = @"\b(?<key>E\w+::\w+)" }],
+                Root = root,
+                Tags = [],
+                Channels = [new MessageChannel
+                {
+                    Name = "lane",
+                    CrossProcess = false,
+                    Send = @"\bPushMsg\b",
+                    Key = @"\b(?<key>E\w+::\w+)"
+                }],
             };
             var result = MessagePass.Run(config, g, _ => []);
-            Assert.Equal(0, result.Linked);                      // AServer 의 Tick 을 BServer 핸들러로 잇지 않는다
+            // AServer 의 Tick 을 BServer 핸들러로 잇지 않는다
+            Assert.Equal(0, result.Linked);
             Assert.DoesNotContain(g.Edges, e => e.Resolution == "Message");
         }
         finally

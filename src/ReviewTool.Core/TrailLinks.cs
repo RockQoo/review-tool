@@ -7,7 +7,7 @@ namespace ReviewTool.Core;
 public static class TrailLinks
 {
     // 분석 결과에서 이 함수에 해당하는 노드: 이름|시그니처가 같은 것, 없으면 같은 파일·같은 시작 줄
-    public static TraceNode? GraphNodeOf(TraceGraph graph, string name, string signature, string file, int startLine)
+    public static TraceNode? GraphNodeOf(TraceGraph graph, string name, string signature, string file, Int32 startLine)
     {
         TraceNode? byPlace = null;
         foreach (var n in graph.Nodes.Values)
@@ -20,7 +20,8 @@ public static class TrailLinks
             {
                 return n;
             }
-            if (byPlace is null && startLine > 0 && n.StartLine == startLine && string.Equals(n.File, file, StringComparison.OrdinalIgnoreCase))
+            if (byPlace is null && startLine > 0 && n.StartLine == startLine &&
+                string.Equals(n.File, file, StringComparison.OrdinalIgnoreCase))
             {
                 byPlace = n;
             }
@@ -28,8 +29,9 @@ public static class TrailLinks
         return byPlace;
     }
 
-    public static List<DefinitionTarget> Merge(DefinitionResult result, TraceGraph? graph, TrailNode parent, int clickedLine,
-                                               string root, ISourceSpanFinder finder, Func<string, string[]> readLines)
+    public static List<DefinitionTarget> Merge(DefinitionResult result, TraceGraph? graph, TrailNode parent,
+                                               Int32 clickedLine, string root, ISourceSpanFinder finder,
+                                               Func<string, string[]> readLines)
     {
         var targets = new List<DefinitionTarget>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -55,7 +57,8 @@ public static class TrailLinks
         }
 
         // 가상 함수(선언만 있는 메서드)의 구현 후보(분석기 추정)
-        foreach (var t in result.Targets.Where(t => !t.External && t.Kind is DefinitionKind.Method or DefinitionKind.Function).ToList())
+        foreach (var t in result.Targets.Where(t => !t.External &&
+                                               t.Kind is DefinitionKind.Method or DefinitionKind.Function).ToList())
         {
             var node = GraphNodeOf(graph, t.Name, t.Signature, t.File, t.StartLine);
             foreach (var impl in node?.Implementations ?? [])
@@ -73,7 +76,8 @@ public static class TrailLinks
         if (result.Targets.Any(t => t.Kind is DefinitionKind.Method or DefinitionKind.Function) &&
             GraphNodeOf(graph, parent.Name, parent.Signature, parent.File, parent.StartLine) is { } from)
         {
-            foreach (var e in graph.Edges.Where(e => e.From == from.Id && TraceQueries.IsGuess(e) && e.CallSites.Any(s => s.Line == clickedLine)))
+            foreach (var e in graph.Edges.Where(e => e.From == from.Id && TraceQueries.IsGuess(e) &&
+                                                e.CallSites.Any(s => s.Line == clickedLine)))
             {
                 if (graph.Nodes.TryGetValue(e.To, out var handler) && handler.Kind != NodeKind.External)
                 {
@@ -88,8 +92,8 @@ public static class TrailLinks
     }
 
     // 소스의 파일:줄(이름이 있는 줄)로 정의를 만든다
-    public static DefinitionTarget? FromSource(string name, string relativeFile, int line, string root, ISourceSpanFinder finder,
-                                               Func<string, string[]> readLines)
+    public static DefinitionTarget? FromSource(string name, string relativeFile, Int32 line, string root,
+                                               ISourceSpanFinder finder, Func<string, string[]> readLines)
     {
         var lines = readLines(Path.GetFullPath(Path.Combine(root, relativeFile)));
         if (line < 1 || line > lines.Length)

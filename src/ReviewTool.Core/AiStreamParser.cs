@@ -4,8 +4,10 @@ namespace ReviewTool.Core;
 
 public enum AiEventKind
 {
-    Text,    // 답 글자(이어 붙인다)
-    Tool,    // AI 가 도구를 씀(파일 읽기 등). 진행 표시용
+    // 답 글자(이어 붙인다)
+    Text,
+    // AI 가 도구를 씀(파일 읽기 등). 진행 표시용
+    Tool,
     Done,
     Error,
 }

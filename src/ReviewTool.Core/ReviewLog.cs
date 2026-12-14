@@ -24,9 +24,11 @@ public sealed class ReviewLog
 
     public Dictionary<string, Item> Items { get; set; } = [];
 
-    public static string KeyOf(TraceNode node) => node.Signature.Length > 0 ? $"{node.Name}|{node.Signature}" : $"{node.Name}|{node.File}";
+    public static string KeyOf(TraceNode node) =>
+        node.Signature.Length > 0 ? $"{node.Name}|{node.Signature}" : $"{node.Name}|{node.File}";
 
-    private static string HashOf(TraceNode node) => node.BodyHash.Length > 0 ? node.BodyHash : CodeFingerprint.Body(node.Code);
+    private static string HashOf(TraceNode node) =>
+        node.BodyHash.Length > 0 ? node.BodyHash : CodeFingerprint.Body(node.Code);
 
     public Item? Find(TraceNode node) => Items.GetValueOrDefault(KeyOf(node));
 
@@ -68,12 +70,13 @@ public sealed class ReviewLog
         }
         else if (note.Trim().Length > 0)
         {
-            Set(node, Mark.Hold, note);   // 메모만 쓰면 보류로 남긴다
+            // 메모만 쓰면 보류로 남긴다
+            Set(node, Mark.Hold, note);
         }
     }
 
     // 진입점에서 닿는(분석 범위 안) 함수 중 지금 본문 기준으로 확인한 수
-    public (int Checked, int Total) Progress(TraceGraph graph, TraceIndex index, string entryNodeId)
+    public (Int32 Checked, Int32 Total) Progress(TraceGraph graph, TraceIndex index, string entryNodeId)
     {
         var seen = new HashSet<string> { entryNodeId };
         var queue = new Queue<string>(seen);
@@ -115,7 +118,9 @@ public sealed class ReviewLog
     {
         try
         {
-            return File.Exists(path) ? JsonSerializer.Deserialize<ReviewLog>(File.ReadAllText(path), Json) ?? new ReviewLog() : new ReviewLog();
+            return File.Exists(path)
+                ? JsonSerializer.Deserialize<ReviewLog>(File.ReadAllText(path), Json) ?? new ReviewLog()
+                : new ReviewLog();
         }
         catch (JsonException)
         {

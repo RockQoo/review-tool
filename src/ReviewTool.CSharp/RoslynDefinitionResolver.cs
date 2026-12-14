@@ -18,13 +18,14 @@ public sealed class RoslynDefinitionResolver(TargetConfig config) : IDefinitionR
 
     public bool Ready => projects_ is not null;
 
-    public SourceSpan? SpanAt(IReadOnlyList<string> lines, int nameLine, int nameColumn)
+    public SourceSpan? SpanAt(IReadOnlyList<string> lines, Int32 nameLine, Int32 nameColumn)
     {
         if (nameLine < 1 || nameLine > lines.Count)
         {
             return null;
         }
-        var tree = CSharpSyntaxTree.ParseText(string.Join('\n', lines), new CSharpParseOptions(LanguageVersion.Preview));
+        var tree =
+            CSharpSyntaxTree.ParseText(string.Join('\n', lines), new CSharpParseOptions(LanguageVersion.Preview));
         var text = tree.GetText();
         var position = text.Lines[nameLine - 1].Start + Math.Min(nameColumn, text.Lines[nameLine - 1].Span.Length);
         return Declaration(tree.GetRoot(), position) is { } d ? ToSpan(tree, d.Node, d.HasBody) : null;
@@ -41,7 +42,7 @@ public sealed class RoslynDefinitionResolver(TargetConfig config) : IDefinitionR
     }
 
     // 이름 위치를 이름으로 가진 선언과 그 범위. 분석기(RoslynWalker)가 노드 코드로 쓰는 범위와 같다(메서드는 선언 전체).
-    private static (SyntaxNode Node, bool HasBody)? Declaration(SyntaxNode root, int position)
+    private static (SyntaxNode Node, bool HasBody)? Declaration(SyntaxNode root, Int32 position)
     {
         var token = root.FindToken(position);
         if (!token.IsKind(SyntaxKind.IdentifierToken))
@@ -50,15 +51,19 @@ public sealed class RoslynDefinitionResolver(TargetConfig config) : IDefinitionR
         }
         return token.Parent switch
         {
-            BaseMethodDeclarationSyntax m when NameOf(m) == token => (m, m.Body is not null || m.ExpressionBody is not null),
-            LocalFunctionStatementSyntax f when f.Identifier == token => (f, f.Body is not null || f.ExpressionBody is not null),
+            BaseMethodDeclarationSyntax m when NameOf(m) == token =>
+                (m, m.Body is not null || m.ExpressionBody is not null),
+            LocalFunctionStatementSyntax f when f.Identifier == token =>
+                (f, f.Body is not null || f.ExpressionBody is not null),
             PropertyDeclarationSyntax p when p.Identifier == token => (p, true),
             EventDeclarationSyntax e when e.Identifier == token => (e, true),
             BaseTypeDeclarationSyntax t when t.Identifier == token => (t, true),
             DelegateDeclarationSyntax d when d.Identifier == token => (d, false),
             EnumMemberDeclarationSyntax em when em.Identifier == token => (em, false),
             VariableDeclaratorSyntax v when v.Identifier == token =>
-                (v.Parent?.Parent is BaseFieldDeclarationSyntax or LocalDeclarationStatementSyntax ? v.Parent.Parent : v, false),
+                (v.Parent?.Parent is BaseFieldDeclarationSyntax or LocalDeclarationStatementSyntax
+                     ? v.Parent.Parent
+                     : v, false),
             ParameterSyntax p when p.Identifier == token => (p, false),
             SingleVariableDesignationSyntax s => (s.Parent is { } parent ? parent : s, false),
             ForEachStatementSyntax fe when fe.Identifier == token => (fe, false),
@@ -74,14 +79,16 @@ public sealed class RoslynDefinitionResolver(TargetConfig config) : IDefinitionR
         _ => default,
     };
 
-    public async Task<DefinitionResult> ResolveAsync(string relativeFile, int line, int column, CancellationToken cancellationToken)
+    public async Task<DefinitionResult> ResolveAsync(string relativeFile, Int32 line, Int32 column,
+                                                     CancellationToken cancellationToken)
     {
         await gate_.WaitAsync(cancellationToken);
         try
         {
             return await Task.Run(() => Resolve(relativeFile, line, column, cancellationToken), cancellationToken);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or
+                                   ArgumentException)
         {
             return DefinitionResult.Failed($"Roslyn 해석 실패: {ex.Message}");
         }
@@ -91,11 +98,13 @@ public sealed class RoslynDefinitionResolver(TargetConfig config) : IDefinitionR
         }
     }
 
-    private DefinitionResult Resolve(string relativeFile, int line, int column, CancellationToken ct)
+    private DefinitionResult Resolve(string relativeFile, Int32 line, Int32 column, CancellationToken ct)
     {
         var set = EnsureProjects(ct);
         var path = Path.GetFullPath(Path.Combine(config.Root, relativeFile));
-        var tree = set.Trees.FirstOrDefault(t => string.Equals(Path.GetFullPath(t.FilePath), path, StringComparison.OrdinalIgnoreCase));
+        var tree =
+            set.Trees.FirstOrDefault(
+                t => string.Equals(Path.GetFullPath(t.FilePath), path, StringComparison.OrdinalIgnoreCase));
         if (tree is null)
         {
             return DefinitionResult.Failed($"분석 범위의 .cs 가 아닙니다: {relativeFile}");
@@ -130,7 +139,8 @@ public sealed class RoslynDefinitionResolver(TargetConfig config) : IDefinitionR
         }
         // 가상·추상·인터페이스 멤버면 구현들
         if (symbols.Count == 1 && symbols[0] is IMethodSymbol or IPropertySymbol &&
-            (symbols[0].IsAbstract || symbols[0].IsVirtual || symbols[0].IsOverride || symbols[0].ContainingType?.TypeKind == TypeKind.Interface))
+            (symbols[0].IsAbstract || symbols[0].IsVirtual || symbols[0].IsOverride ||
+             symbols[0].ContainingType?.TypeKind == TypeKind.Interface))
         {
             foreach (var impl in Implementations(set, symbols[0], ct))
             {
@@ -180,14 +190,16 @@ public sealed class RoslynDefinitionResolver(TargetConfig config) : IDefinitionR
         IMethodSymbol m => RoslynWalker.QualifiedName(m),
         INamedTypeSymbol t => RoslynWalker.TypePath(t),
         ILocalSymbol or IParameterSymbol or IRangeVariableSymbol =>
-            (symbol.ContainingSymbol is IMethodSymbol owner ? RoslynWalker.QualifiedName(owner) + "::" : "") + symbol.Name,
+            (symbol.ContainingSymbol is IMethodSymbol owner ? RoslynWalker.QualifiedName(owner) + "::" : "") +
+            symbol.Name,
         _ when symbol.ContainingType is { } type => RoslynWalker.TypePath(type) + "::" + symbol.Name,
         _ => symbol.Name,
     };
 
     private static DefinitionKind KindOf(ISymbol symbol) => symbol switch
     {
-        IMethodSymbol { MethodKind: MethodKind.Constructor or MethodKind.StaticConstructor } => DefinitionKind.Constructor,
+        IMethodSymbol { MethodKind: MethodKind.Constructor or MethodKind.StaticConstructor } =>
+            DefinitionKind.Constructor,
         IMethodSymbol { MethodKind: MethodKind.LocalFunction } => DefinitionKind.Function,
         IMethodSymbol => DefinitionKind.Method,
         INamedTypeSymbol => DefinitionKind.Type,
@@ -208,7 +220,8 @@ public sealed class RoslynDefinitionResolver(TargetConfig config) : IDefinitionR
             var impl = member.ContainingType?.TypeKind == TypeKind.Interface
                 ? type.FindImplementationForInterfaceMember(member)
                 : type.GetMembers(member.Name).FirstOrDefault(m => Overrides(m, member));
-            if (impl is not null && !SymbolEqualityComparer.Default.Equals(impl.ContainingType, member.ContainingType) &&
+            if (impl is not null &&
+                !SymbolEqualityComparer.Default.Equals(impl.ContainingType, member.ContainingType) &&
                 !found.Contains(impl, SymbolEqualityComparer.Default))
             {
                 found.Add(impl);
@@ -244,7 +257,9 @@ public sealed class RoslynDefinitionResolver(TargetConfig config) : IDefinitionR
         var files = SourceFiles.Enumerate(config.Root, CSharpTraceAnalyzer.IsSource, config.Exclude)
             .Where(f => filter_(Relative(f)))
             .ToList();
-        var csprojs = SourceFiles.Enumerate(config.Root, f => f.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase), config.Exclude).ToList();
+        var csprojs =
+            SourceFiles.Enumerate(config.Root, f => f.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase),
+                                  config.Exclude).ToList();
         var stamp = string.Join('|', files.Concat(csprojs).Select(f =>
         {
             var info = new FileInfo(f);

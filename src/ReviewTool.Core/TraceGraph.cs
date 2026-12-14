@@ -4,14 +4,14 @@ namespace ReviewTool.Core;
 // 같은 모양을 채우고, 화면은 이 형식만 안다.
 public sealed class TraceGraph
 {
-    public const int CurrentSchemaVersion = 1;
+    public const Int32 CurrentSchemaVersion = 1;
 
-    public int SchemaVersion { get; set; } = CurrentSchemaVersion;
+    public Int32 SchemaVersion { get; set; } = CurrentSchemaVersion;
     public string TargetName { get; set; } = "";
     public string RootDirectory { get; set; } = "";
     public string Language { get; set; } = "";
     public DateTimeOffset AnalyzedAt { get; set; }
-    public long DurationMs { get; set; }
+    public Int64 DurationMs { get; set; }
     public string AnalyzerVersion { get; set; } = "";
 
     public List<EntryPoint> EntryPoints { get; set; } = [];
@@ -26,7 +26,7 @@ public sealed class TraceGraph
     public string ConfigHash { get; set; } = "";
 
     // 노드의 Signature/BodyHash 를 만든 방식(CodeFingerprint.Version). 0 = 지문 없음(옛 결과).
-    public int FingerprintVersion { get; set; }
+    public Int32 FingerprintVersion { get; set; }
 
     // 메시지(패킷·레인 메시지)를 보내고 받는 곳. 소스 텍스트로 찾은 것이라 추정이다(MessagePass).
     // 비어 있으면 3단계 이전 결과라 재분석해야 여정이 보인다.
@@ -53,29 +53,37 @@ public enum MessageRole
 public sealed class MessageSite
 {
     public string Channel { get; set; } = "";
-    public string Key { get; set; } = "";            // 패킷·메시지 이름 (C2ZMove, EZoneMsg::Tick)
+    // 패킷·메시지 이름 (C2ZMove, EZoneMsg::Tick)
+    public string Key { get; set; } = "";
     public MessageRole Role { get; set; }
-    public string NodeId { get; set; } = "";         // 보내거나 받는 함수
-    public SourceRef Site { get; set; } = new();     // 보낸 줄, case 줄, 또는 핸들러를 등록한 줄
+    // 보내거나 받는 함수
+    public string NodeId { get; set; } = "";
+    // 보낸 줄, case 줄, 또는 핸들러를 등록한 줄
+    public SourceRef Site { get; set; } = new();
     // 어떻게 찾았나: "직접"(이름이 그 줄에 있음), "변수 타입"(보낸 변수의 선언에서), "case", "등록"
     public string How { get; set; } = "";
 }
 
 public sealed class TypeInfo
 {
-    public string Name { get; set; } = "";           // 한정 이름 (Network::Session)
-    public string Kind { get; set; } = "class";      // class / struct
+    // 한정 이름 (Network::Session)
+    public string Name { get; set; } = "";
+    // class / struct
+    public string Kind { get; set; } = "class";
     public string File { get; set; } = "";
-    public int Line { get; set; }
-    public List<string> Bases { get; set; } = [];    // 부모 이름(짧은 이름, 소스 텍스트 기준)
+    public Int32 Line { get; set; }
+    // 부모 이름(짧은 이름, 소스 텍스트 기준)
+    public List<string> Bases { get; set; } = [];
     public List<TypeMember> Members { get; set; } = [];
 }
 
 public sealed class TypeMember
 {
     public string Name { get; set; } = "";
-    public string Kind { get; set; } = "";           // field / method / ctor
-    public string Detail { get; set; } = "";         // 타입 또는 시그니처 (clangd detail)
+    // field / method / ctor
+    public string Kind { get; set; } = "";
+    // 타입 또는 시그니처 (clangd detail)
+    public string Detail { get; set; } = "";
 }
 
 public sealed class EntryPoint
@@ -95,12 +103,16 @@ public sealed class EntryPoint
 public sealed class TraceNode
 {
     public string Id { get; set; } = "";
-    public string Name { get; set; } = "";          // 한정 이름 (Zone::Fanout)
-    public string Detail { get; set; } = "";        // 시그니처 등 clangd가 준 부가 설명
+    // 한정 이름 (Zone::Fanout)
+    public string Name { get; set; } = "";
+    // 시그니처 등 clangd가 준 부가 설명
+    public string Detail { get; set; } = "";
     public NodeKind Kind { get; set; }
-    public string File { get; set; } = "";          // 루트 기준 상대 경로, '/' 구분
-    public int StartLine { get; set; }              // 1부터
-    public int EndLine { get; set; }
+    // 루트 기준 상대 경로, '/' 구분
+    public string File { get; set; } = "";
+    // 1부터
+    public Int32 StartLine { get; set; }
+    public Int32 EndLine { get; set; }
     public string Code { get; set; } = "";
     public bool CodeTruncated { get; set; }
 
@@ -122,7 +134,7 @@ public sealed class TraceNode
 
 public sealed class TaggedLine
 {
-    public int Line { get; set; }
+    public Int32 Line { get; set; }
     public List<string> Tags { get; set; } = [];
 }
 
@@ -130,7 +142,7 @@ public sealed class ImplementationRef
 {
     public string Name { get; set; } = "";
     public string File { get; set; } = "";
-    public int Line { get; set; }
+    public Int32 Line { get; set; }
 }
 
 public enum NodeKind
@@ -138,17 +150,24 @@ public enum NodeKind
     Function,
     Method,
     Constructor,
-    External,   // 분석 범위 밖(표준 라이브러리, 3rd 등). 코드 없이 이름만.
+    // 분석 범위 밖(표준 라이브러리, 3rd 등). 코드 없이 이름만.
+    External,
 }
 
 public enum StopReason
 {
-    External,       // 범위 밖이라 들어가지 않음
-    Hidden,         // 설정의 hideCallees 에 걸림(로그 등 잡음)
-    DepthLimit,     // 깊이 제한
-    NodeLimit,      // 전체 노드 수 제한
-    NoDefinition,   // 정의를 찾지 못함(선언만 있음)
-    Failed,         // clangd 요청 실패
+    // 범위 밖이라 들어가지 않음
+    External,
+    // 설정의 hideCallees 에 걸림(로그 등 잡음)
+    Hidden,
+    // 깊이 제한
+    DepthLimit,
+    // 전체 노드 수 제한
+    NodeLimit,
+    // 정의를 찾지 못함(선언만 있음)
+    NoDefinition,
+    // clangd 요청 실패
+    Failed,
 }
 
 public sealed class TraceEdge
@@ -167,8 +186,8 @@ public sealed class TraceEdge
 public sealed class SourceRef
 {
     public string File { get; set; } = "";
-    public int Line { get; set; }
-    public int Column { get; set; }
+    public Int32 Line { get; set; }
+    public Int32 Column { get; set; }
 
     public override string ToString() => $"{File}:{Line}";
 }

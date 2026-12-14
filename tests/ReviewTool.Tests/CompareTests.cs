@@ -22,12 +22,15 @@ public class CompareTests
     [Fact]
     public void 문자열_안의_공백_변경은_본문_변경이다()
     {
-        Assert.NotEqual(CodeFingerprint.Body("void F() { Send(\"a b\"); }"), CodeFingerprint.Body("void F() { Send(\"ab\"); }"));
-        Assert.NotEqual(CodeFingerprint.Body("void F() { char c = ' '; }"), CodeFingerprint.Body("void F() { char c = '_'; }"));
+        Assert.NotEqual(CodeFingerprint.Body("void F() { Send(\"a b\"); }"),
+                        CodeFingerprint.Body("void F() { Send(\"ab\"); }"));
+        Assert.NotEqual(CodeFingerprint.Body("void F() { char c = ' '; }"),
+                        CodeFingerprint.Body("void F() { char c = '_'; }"));
         // 식별자 사이 공백은 토큰 경계
         Assert.NotEqual(CodeFingerprint.Body("void F() { return x; }"), CodeFingerprint.Body("void F() { returnx; }"));
         // 문자열 안의 // 는 주석이 아니다
-        Assert.NotEqual(CodeFingerprint.Body("void F() { Log(\"http://a\"); }"), CodeFingerprint.Body("void F() { Log(\"http://b\"); }"));
+        Assert.NotEqual(CodeFingerprint.Body("void F() { Log(\"http://a\"); }"),
+                        CodeFingerprint.Body("void F() { Log(\"http://b\"); }"));
     }
 
     [Fact]
@@ -35,11 +38,20 @@ public class CompareTests
     {
         TraceNode Static(string id, string file, string code) => new()
         {
-            Id = id, Name = "Helper", File = file, StartLine = 1, Code = code,
-            Signature = CodeFingerprint.Signature(code), BodyHash = CodeFingerprint.Body(code),
+            Id = id,
+            Name = "Helper",
+            File = file,
+            StartLine = 1,
+            Code = code,
+            Signature = CodeFingerprint.Signature(code),
+            BodyHash = CodeFingerprint.Body(code),
         };
-        var before = Graph(Static("a", "a.cpp", "static void Helper() { x = 1; }"), Static("b", "b.cpp", "static void Helper() { y = 1; }"));
-        var after = Graph(Static("a", "a.cpp", "static void Helper() { x = 1; }"), Static("b", "b.cpp", "static void Helper() { y = 2; }"));
+        var before =
+            Graph(Static("a", "a.cpp", "static void Helper() { x = 1; }"),
+                  Static("b", "b.cpp", "static void Helper() { y = 1; }"));
+        var after =
+            Graph(Static("a", "a.cpp", "static void Helper() { x = 1; }"),
+                  Static("b", "b.cpp", "static void Helper() { y = 2; }"));
 
         var r = SnapshotComparer.Compare(before, after);
 
@@ -50,16 +62,21 @@ public class CompareTests
     [Fact]
     public void 오버로드가_바뀐_호출을_잡는다()
     {
-        var before = Graph(Fn("H", "void H() { Foo(1); }"), Fn("Foo", "void Foo(int v) { }"), FnId("Foo2", "Foo", "void Foo(const char* s) { }"));
+        var before =
+            Graph(Fn("H", "void H() { Foo(1); }"), Fn("Foo", "void Foo(int v) { }"),
+                  FnId("Foo2", "Foo", "void Foo(const char* s) { }"));
         before.Edges.Add(new TraceEdge { From = "H@id", To = "Foo@id" });
-        var after = Graph(Fn("H", "void H() { Foo(\"x\"); }"), Fn("Foo", "void Foo(int v) { }"), FnId("Foo2", "Foo", "void Foo(const char* s) { }"));
+        var after =
+            Graph(Fn("H", "void H() { Foo(\"x\"); }"), Fn("Foo", "void Foo(int v) { }"),
+                  FnId("Foo2", "Foo", "void Foo(const char* s) { }"));
         after.Edges.Add(new TraceEdge { From = "H@id", To = "Foo2@id" });
 
         var r = SnapshotComparer.Compare(before, after);
 
         Assert.Single(r.CallsAdded);
         Assert.Single(r.CallsRemoved);
-        Assert.Contains("const char* s", r.CallsAdded[0].To);   // 이름이 겹치면 시그니처를 붙여 보여 준다
+        // 이름이 겹치면 시그니처를 붙여 보여 준다
+        Assert.Contains("const char* s", r.CallsAdded[0].To);
     }
 
     [Fact]
@@ -97,8 +114,13 @@ public class CompareTests
 
     private static TraceNode Fn(string name, string code) => new()
     {
-        Id = name + "@id", Name = name, File = "a.cpp", StartLine = 1, Code = code,
-        Signature = CodeFingerprint.Signature(code), BodyHash = CodeFingerprint.Body(code),
+        Id = name + "@id",
+        Name = name,
+        File = "a.cpp",
+        StartLine = 1,
+        Code = code,
+        Signature = CodeFingerprint.Signature(code),
+        BodyHash = CodeFingerprint.Body(code),
     };
 
     private static TraceGraph Graph(params TraceNode[] nodes)
@@ -184,12 +206,21 @@ public class CompareTests
             CopyDir(Path.Combine(AppContext.BaseDirectory, "Fixtures", "mini"), root);
             var config = new TargetConfig
             {
-                Name = "mini", Root = root,
-                EntryPoints = [new EntryPointRule { Name = "Register", Pattern = @"Register\(\s*&(?<class>\w+)::(?<method>\w+)\s*\)" }],
+                Name = "mini",
+                Root = root,
+                EntryPoints = [new EntryPointRule
+                {
+                    Name = "Register",
+                    Pattern = @"Register\(\s*&(?<class>\w+)::(?<method>\w+)\s*\)"
+                }],
                 Cpp = new CppOptions
                 {
-                    Clangd = clangd, CompileFrom = "flags", Standard = "c++20", ExtraIncludeDirs = ["Src"],
-                    DetectMsvc = false, IndexTimeoutSeconds = 120,
+                    Clangd = clangd,
+                    CompileFrom = "flags",
+                    Standard = "c++20",
+                    ExtraIncludeDirs = ["Src"],
+                    DetectMsvc = false,
+                    IndexTimeoutSeconds = 120,
                 },
             };
             var paths = new WorkPaths(Path.Combine(work, "data"), "mini");
@@ -197,7 +228,8 @@ public class CompareTests
 
             // World::Move 가 Broadcast 를 안 부르게 바꾼다(AI 가 흐름을 바꾼 상황)
             var world = Path.Combine(root, "Src", "World.cpp");
-            File.WriteAllText(world, File.ReadAllText(world).Replace("    Broadcast(session);\n", "    (void)session;\n"));
+            File.WriteAllText(world,
+                              File.ReadAllText(world).Replace("    Broadcast(session);\n", "    (void)session;\n"));
             Assert.Equal(FreshnessState.Stale,
                 Freshness.Evaluate(before, new CppTraceAnalyzer().EnumerateInputs(config), config.ContentHash()).State);
 
@@ -206,7 +238,8 @@ public class CompareTests
 
             Assert.Contains(r.BodyChanged, f => f.Name == "World::Move");
             Assert.Contains(("World::Move", "World::Broadcast"), r.CallsRemoved);
-            Assert.Contains(r.FunctionsRemoved, f => f.Name == "World::Broadcast");   // 이제 진입점에서 닿지 않음
+            // 이제 진입점에서 닿지 않음
+            Assert.Contains(r.FunctionsRemoved, f => f.Name == "World::Broadcast");
         }
         finally
         {

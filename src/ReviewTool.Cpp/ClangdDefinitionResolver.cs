@@ -12,7 +12,7 @@ namespace ReviewTool.Cpp;
 // - 정의 위치의 한정 이름·종류는 workspace/symbol(색인)로 붙인다. 정의 파일을 새로 열지 않는다.
 public sealed class ClangdDefinitionResolver(TargetConfig config, WorkPaths paths) : IDefinitionResolver
 {
-    private const int MaxOpenDocs = 4;
+    private const Int32 MaxOpenDocs = 4;
 
     private readonly SemaphoreSlim gate_ = new(1, 1);
     private readonly Func<string, bool> filter_ = GlobMatcher.Build(config.Include, config.Exclude);
@@ -24,7 +24,7 @@ public sealed class ClangdDefinitionResolver(TargetConfig config, WorkPaths path
 
     public bool Ready => session_ is not null;
 
-    public SourceSpan? SpanAt(IReadOnlyList<string> lines, int nameLine, int nameColumn)
+    public SourceSpan? SpanAt(IReadOnlyList<string> lines, Int32 nameLine, Int32 nameColumn)
     {
         var array = lines as string[] ?? [.. lines];
         if (nameLine < 1 || nameLine > array.Length)
@@ -35,7 +35,8 @@ public sealed class ClangdDefinitionResolver(TargetConfig config, WorkPaths path
         return new SourceSpan(span.StartLine, span.EndLine, span.HasBody);
     }
 
-    public async Task<DefinitionResult> ResolveAsync(string relativeFile, int line, int column, CancellationToken cancellationToken)
+    public async Task<DefinitionResult> ResolveAsync(string relativeFile, Int32 line, Int32 column,
+                                                     CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(disposed_, this);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, life_.Token);
@@ -57,12 +58,14 @@ public sealed class ClangdDefinitionResolver(TargetConfig config, WorkPaths path
                 ["textDocument"] = new JsonObject { ["uri"] = PathUri.ToUri(path) },
                 ["position"] = new JsonObject { ["line"] = line - 1, ["character"] = column },
             };
-            var definitions = Locations(await session.RawRequestAsync("textDocument/definition", position.DeepClone(), cancellationToken));
+            var definitions = Locations(
+                await session.RawRequestAsync("textDocument/definition", position.DeepClone(), cancellationToken));
             // 가상 함수면 파생 클래스의 구현들. 가상이 아니면 빈 답이다.
-            List<(string Path, int Line0, int Col)> implementations;
+            List<(string Path, Int32 Line0, Int32 Col)> implementations;
             try
             {
-                implementations = Locations(await session.RawRequestAsync("textDocument/implementation", position.DeepClone(), cancellationToken));
+                implementations = Locations(await session.RawRequestAsync("textDocument/implementation",
+                                                                          position.DeepClone(), cancellationToken));
             }
             catch (Exception ex) when (ex is LspException or TimeoutException)
             {
@@ -75,7 +78,8 @@ public sealed class ClangdDefinitionResolver(TargetConfig config, WorkPaths path
 
             var targets = new List<DefinitionTarget>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var (loc, via) in definitions.Select(d => (d, "정의")).Concat(implementations.Select(i => (i, "구현"))))
+            foreach (var (loc, via) in definitions.Select(d => (d, "정의"))
+                                           .Concat(implementations.Select(i => (i, "구현"))))
             {
                 if (!seen.Add($"{loc.Path}|{loc.Line0}"))
                 {
@@ -87,7 +91,8 @@ public sealed class ClangdDefinitionResolver(TargetConfig config, WorkPaths path
             }
             // 누른 자리를 품은 함수 자신으로 풀렸다: 진짜 재귀일 수도 있지만, 템플릿 안의 의존 이름 호출은 clangd 가 어림으로
             // 자기 자신을 주는 것을 실측했다(오버로드가 따로 있는데도). 이름으로 찾은 후보를 더해 사람이 고르게 한다.
-            if (targets is [{ External: false } only] && string.Equals(only.File, relativeFile, StringComparison.OrdinalIgnoreCase) &&
+            if (targets is [{ External: false } only] &&
+                string.Equals(only.File, relativeFile, StringComparison.OrdinalIgnoreCase) &&
                 only.StartLine <= line && line <= only.EndLine)
             {
                 only.Via = "정의(자기 자신: 재귀이거나 템플릿 안 호출)";
@@ -98,7 +103,8 @@ public sealed class ClangdDefinitionResolver(TargetConfig config, WorkPaths path
             // 정의(선언만 있는 순수 가상 등)와 구현이 함께 오면 사람이 고른다. 하나면 바로 붙인다.
             return DefinitionResult.Found(targets);
         }
-        catch (Exception ex) when (ex is LspException or TimeoutException or IOException or FileNotFoundException or InvalidOperationException)
+        catch (Exception ex) when (ex is LspException or TimeoutException or IOException or FileNotFoundException or
+                                   InvalidOperationException)
         {
             return DefinitionResult.Failed($"clangd 요청 실패: {ex.Message}");
         }
@@ -108,18 +114,20 @@ public sealed class ClangdDefinitionResolver(TargetConfig config, WorkPaths path
         }
     }
 
-    private const int MaxNameMatches = 12;
+    private const Int32 MaxNameMatches = 12;
 
     // clangd 가 그 자리의 정의를 못 줄 때(실측: 헤더를 혼자 해석하면 그 헤더가 직접 include 하지 않은 std::span 같은 형식이
     // 안 풀려 같은 파일의 멤버 호출까지 빈 답). 색인에서 같은 이름의 심볼을 찾아 "이름으로 찾음(추정)" 후보로 낸다.
     // 하나여도 추정이라 화면이 고르게 한다. 그 파일의 해석 오류도 이유에 붙인다(못 본 것을 숨기지 않는다).
-    private async Task<DefinitionResult> ByNameAsync(ClangdSession session, string path, int line, int column, CancellationToken ct)
+    private async Task<DefinitionResult> ByNameAsync(ClangdSession session, string path, Int32 line, Int32 column,
+                                                     CancellationToken ct)
     {
         var lines = await File.ReadAllLinesAsync(path, ct);
         var token = line >= 1 && line <= lines.Length ? WordAt(lines[line - 1], column) : "";
         var (errorCount, firstErrors) = session.ErrorsOf(path);
         var why = errorCount > 0
-            ? $"clangd 가 이 파일을 해석하며 오류 {errorCount}개를 냈습니다(예: {string.Join(" / ", firstErrors)}). 헤더가 쓰는 형식을 직접 include 하지 않으면 혼자 해석할 때 이름이 안 풀릴 수 있습니다."
+            ? $"clangd 가 이 파일을 해석하며 오류 {errorCount}개를 냈습니다(예: {string.Join(" / ", firstErrors)}). " +
+                "헤더가 쓰는 형식을 직접 include 하지 않으면 혼자 해석할 때 이름이 안 풀릴 수 있습니다."
             : "";
         if (token.Length == 0 || !char.IsLetter(token[0]) && token[0] != '_')
         {
@@ -136,7 +144,8 @@ public sealed class ClangdDefinitionResolver(TargetConfig config, WorkPaths path
         }
         var targets = new List<DefinitionTarget>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var s in symbols.OfType<JsonObject>().Where(s => s["name"]?.GetValue<string>() == token).Take(MaxNameMatches))
+        foreach (var s in symbols.OfType<JsonObject>().Where(s => s["name"]?.GetValue<string>() == token)
+                              .Take(MaxNameMatches))
         {
             var uri = s["location"]?["uri"]?.GetValue<string>();
             var start = s["location"]?["range"]?["start"];
@@ -144,7 +153,7 @@ public sealed class ClangdDefinitionResolver(TargetConfig config, WorkPaths path
             {
                 continue;
             }
-            var loc = (PathUri.ToPath(uri), start["line"]!.GetValue<int>(), start["character"]!.GetValue<int>());
+            var loc = (PathUri.ToPath(uri), start["line"]!.GetValue<Int32>(), start["character"]!.GetValue<Int32>());
             if (!seen.Add($"{loc.Item1}|{loc.Item2}"))
             {
                 continue;
@@ -161,9 +170,13 @@ public sealed class ClangdDefinitionResolver(TargetConfig config, WorkPaths path
         }
         if (targets.Count == 0)
         {
-            return DefinitionResult.NotFound(why.Length > 0 ? $"정의를 찾지 못함. {why}" : "정의를 찾지 못함(키워드·매크로·템플릿 인자이거나 색인에 없음)");
+            return DefinitionResult.NotFound(why.Length > 0
+                                                 ? $"정의를 찾지 못함. {why}"
+                                                 : "정의를 찾지 못함(키워드·매크로·템플릿 인자이거나 색인에 없음)");
         }
-        return new DefinitionResult(DefinitionStatus.Found, targets, why.Length > 0 ? $"clangd 가 이 자리의 정의를 주지 않아 이름으로 찾았습니다. {why}" : "clangd 가 이 자리의 정의를 주지 않아 이름으로 찾았습니다.");
+        return new DefinitionResult(DefinitionStatus.Found, targets, why.Length > 0
+                                    ? $"clangd 가 이 자리의 정의를 주지 않아 이름으로 찾았습니다. {why}"
+                                    : "clangd 가 이 자리의 정의를 주지 않아 이름으로 찾았습니다.");
     }
 
     private async Task<ClangdSession> StartAsync(string firstFile, CancellationToken ct)
@@ -174,12 +187,15 @@ public sealed class ClangdDefinitionResolver(TargetConfig config, WorkPaths path
             // 아직 분석하지 않은 대상: 분석과 같은 규칙으로 컴파일 옵션을 만든다(data/<대상>/clangd 에만 씀)
             CompileDatabase.Write(CompileDatabase.Build(config, filter_, []), dbDir);
         }
-        var session = await ClangdSession.StartAsync(ClangdSession.FindClangd(config.Cpp.Clangd), config.Root, dbDir, ct);
+        var session =
+            await ClangdSession.StartAsync(ClangdSession.FindClangd(config.Cpp.Clangd), config.Root, dbDir, ct);
         try
         {
             // 다른 파일의 정의는 색인으로 찾는다. 분석 때 만든 캐시를 읽는 동안 기다린다(캐시가 최신이면 금방 끝남).
             await OpenAsync(session, firstFile, ct);
-            await session.WaitForIndexAsync(TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(Math.Clamp(config.Cpp.IndexTimeoutSeconds, 10, 120)), ct);
+            await session.WaitForIndexAsync(TimeSpan.FromSeconds(3),
+                                            TimeSpan.FromSeconds(Math.Clamp(config.Cpp.IndexTimeoutSeconds, 10, 120)),
+                                            ct);
         }
         catch
         {
@@ -211,9 +227,9 @@ public sealed class ClangdDefinitionResolver(TargetConfig config, WorkPaths path
         }
     }
 
-    private static List<(string Path, int Line0, int Col)> Locations(JsonNode? result)
+    private static List<(string Path, Int32 Line0, Int32 Col)> Locations(JsonNode? result)
     {
-        var list = new List<(string, int, int)>();
+        var list = new List<(string, Int32, Int32)>();
         var items = result switch
         {
             JsonArray array => array.OfType<JsonObject>(),
@@ -227,19 +243,22 @@ public sealed class ClangdDefinitionResolver(TargetConfig config, WorkPaths path
             var start = (o["range"] ?? o["targetSelectionRange"])?["start"];
             if (uri is not null && start is not null)
             {
-                list.Add((PathUri.ToPath(uri), start["line"]!.GetValue<int>(), start["character"]!.GetValue<int>()));
+                list.Add(
+                    (PathUri.ToPath(uri), start["line"]!.GetValue<Int32>(), start["character"]!.GetValue<Int32>()));
             }
         }
         return list;
     }
 
-    private async Task<DefinitionTarget> DescribeAsync(ClangdSession session, (string Path, int Line0, int Col) loc, CancellationToken ct)
+    private async Task<DefinitionTarget> DescribeAsync(ClangdSession session, (string Path, Int32 Line0, Int32 Col) loc,
+                                                       CancellationToken ct)
     {
         var lines = File.Exists(loc.Path) ? await File.ReadAllLinesAsync(loc.Path, ct) : [];
         var token = loc.Line0 < lines.Length ? WordAt(lines[loc.Line0], loc.Col) : "";
         // 구현(implementation)·정의가 헤더의 선언(본문 없음)을 주면, 그 선언 자리에서 다시 정의를 묻는다(실측: 구현 요청은
         // override 선언을 준다). 선언 파일을 여는 것은 이 정의 찾기용 clangd 안에서만이라 저장된 분석 결과와 무관하다.
-        if (IsInside(loc.Path, out _) && loc.Line0 < lines.Length && !FunctionBody.Find(lines, loc.Line0, loc.Col).HasBody &&
+        if (IsInside(loc.Path, out _) && loc.Line0 < lines.Length &&
+            !FunctionBody.Find(lines, loc.Line0, loc.Col).HasBody &&
             GuessKind(lines, loc.Line0, loc.Col, token) == DefinitionKind.Function)
         {
             await OpenAsync(session, loc.Path, ct);
@@ -248,7 +267,8 @@ public sealed class ClangdDefinitionResolver(TargetConfig config, WorkPaths path
                 ["textDocument"] = new JsonObject { ["uri"] = PathUri.ToUri(loc.Path) },
                 ["position"] = new JsonObject { ["line"] = loc.Line0, ["character"] = loc.Col },
             }, ct));
-            foreach (var d in defs.Where(d => (d.Path, d.Line0) != (loc.Path, loc.Line0) && IsInside(d.Path, out _) && File.Exists(d.Path)))
+            foreach (var d in defs.Where(d => (d.Path, d.Line0) != (loc.Path, loc.Line0) && IsInside(d.Path, out _) &&
+                                         File.Exists(d.Path)))
             {
                 var defLines = await File.ReadAllLinesAsync(d.Path, ct);
                 if (d.Line0 < defLines.Length && FunctionBody.Find(defLines, d.Line0, d.Col).HasBody)
@@ -281,8 +301,8 @@ public sealed class ClangdDefinitionResolver(TargetConfig config, WorkPaths path
     }
 
     // 색인에서 같은 이름·같은 위치의 심볼을 찾아 소속(containerName)과 종류를 붙인다. 못 찾으면 (null, null).
-    private static async Task<(string? Name, DefinitionKind? Kind)> QualifyAsync(ClangdSession session, string token,
-                                                                                (string Path, int Line0, int Col) loc, CancellationToken ct)
+    private static async Task<(string? Name, DefinitionKind? Kind)> QualifyAsync(
+        ClangdSession session, string token, (string Path, Int32 Line0, Int32 Col) loc, CancellationToken ct)
     {
         if (token.Length == 0)
         {
@@ -301,13 +321,14 @@ public sealed class ClangdDefinitionResolver(TargetConfig config, WorkPaths path
         foreach (var s in symbols.OfType<JsonObject>())
         {
             var at = s["location"];
-            if (s["name"]?.GetValue<string>() != token || at?["range"]?["start"]?["line"]?.GetValue<int>() != loc.Line0 ||
+            if (s["name"]?.GetValue<string>() != token ||
+                at?["range"]?["start"]?["line"]?.GetValue<Int32>() != loc.Line0 ||
                 !string.Equals(at["uri"]?.GetValue<string>(), uri, StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
             var container = s["containerName"]?.GetValue<string>() ?? "";
-            var kind = s["kind"]?.GetValue<int>() switch
+            var kind = s["kind"]?.GetValue<Int32>() switch
             {
                 5 or 10 or 11 or 23 or 26 => DefinitionKind.Type,
                 6 => DefinitionKind.Method,
@@ -323,7 +344,7 @@ public sealed class ClangdDefinitionResolver(TargetConfig config, WorkPaths path
     }
 
     // 색인에 없는 정의(지역 변수·매개변수 등): 이름 뒤가 '(' 면 함수, 앞이 class/struct 면 형식, 아니면 변수
-    private static DefinitionKind GuessKind(string[] lines, int line0, int col, string token)
+    private static DefinitionKind GuessKind(string[] lines, Int32 line0, Int32 col, string token)
     {
         if (line0 >= lines.Length)
         {
@@ -340,7 +361,7 @@ public sealed class ClangdDefinitionResolver(TargetConfig config, WorkPaths path
         return after.StartsWith('(') ? DefinitionKind.Function : DefinitionKind.Variable;
     }
 
-    private static string WordAt(string text, int col)
+    private static string WordAt(string text, Int32 col)
     {
         if (col < 0 || col >= text.Length)
         {

@@ -29,7 +29,7 @@ public sealed class Trail
     public TrailNode? ParentOf(TrailNode node) => node.ParentId is null ? null : Find(node.ParentId);
 
     // 형제 중 몇 번째인지(1부터). 부모 본문의 ①②… 번호와 자식 머리의 번호가 같다.
-    public int NumberOf(TrailNode node) => node.ParentId is null ? 0 : ChildrenOf(node.ParentId).IndexOf(node) + 1;
+    public Int32 NumberOf(TrailNode node) => node.ParentId is null ? 0 : ChildrenOf(node.ParentId).IndexOf(node) + 1;
 
     public static Trail Start(DefinitionTarget target, string? name = null, DateTimeOffset? now = null)
     {
@@ -46,7 +46,8 @@ public sealed class Trail
     }
 
     // 코드 스택 경로를 한 줄기 트레일로. steps[0] 이 뿌리, 나머지는 앞 단계 본문의 호출 위치(site)와 함께.
-    public static Trail FromPath(IReadOnlyList<(DefinitionTarget Target, TrailSite? Site)> steps, string? name = null, DateTimeOffset? now = null)
+    public static Trail FromPath(IReadOnlyList<(DefinitionTarget Target, TrailSite? Site)> steps, string? name = null,
+                                 DateTimeOffset? now = null)
     {
         if (steps.Count == 0)
         {
@@ -66,14 +67,16 @@ public sealed class Trail
         ChildrenOf(parentId).FirstOrDefault(n => n.Site is { } s && s.SameSpot(site));
 
     // parent 본문의 site 에서 누른 이름의 정의를 parent 의 자식으로 붙인다. 같은 자리·같은 정의가 이미 있으면 그것을 돌려준다.
-    public (TrailNode Node, bool Created) Attach(string parentId, TrailSite site, DefinitionTarget target, DateTimeOffset? now = null)
+    public (TrailNode Node, bool Created) Attach(string parentId, TrailSite site, DefinitionTarget target,
+                                                 DateTimeOffset? now = null)
     {
         if (Find(parentId) is null)
         {
             throw new ArgumentException($"없는 노드: {parentId}", nameof(parentId));
         }
         var key = TrailNode.KeyOf(target.Name, target.Signature, target.File);
-        if (ChildrenOf(parentId).FirstOrDefault(n => n.Site is { } s && s.SameSpot(site) && n.Key == key) is { } existing)
+        if (ChildrenOf(parentId)
+                .FirstOrDefault(n => n.Site is { } s && s.SameSpot(site) && n.Key == key) is { } existing)
         {
             return (existing, false);
         }
@@ -113,7 +116,7 @@ public sealed class Trail
     }
 
     // 형제 사이에서 앞(-1)·뒤(+1)로 옮긴다. 기본 순서는 누른 순서다.
-    public bool Move(string id, int delta)
+    public bool Move(string id, Int32 delta)
     {
         var node = Find(id);
         if (node?.ParentId is null || delta == 0)
@@ -154,7 +157,8 @@ public sealed class Trail
             path.Insert(0, n);
             if (path.Count > Nodes.Count)
             {
-                break;   // 깨진 파일(부모 고리) 방어
+                // 깨진 파일(부모 고리) 방어
+                break;
             }
         }
         return path;
@@ -165,19 +169,25 @@ public sealed class TrailNode
 {
     public string Id { get; set; } = "";
     public string? ParentId { get; set; }
-    public int Order { get; set; }                  // 형제 순서(기본: 누른 순서)
+    // 형제 순서(기본: 누른 순서)
+    public Int32 Order { get; set; }
 
-    public string Name { get; set; } = "";          // 한정 이름
+    // 한정 이름
+    public string Name { get; set; } = "";
     public DefinitionKind Kind { get; set; }
-    public bool External { get; set; }              // 범위 밖 정의: 따라가지 않는 잎
-    public string File { get; set; } = "";          // 범위 안: 상대 경로, 밖: 절대 경로
-    public int StartLine { get; set; }              // 붙일 때의 위치(힌트). 그릴 때는 TrailLocator 가 지금 코드에서 다시 찾는다
-    public int EndLine { get; set; }
-    public int NameLine { get; set; }
-    public int NameColumn { get; set; }
+    // 범위 밖 정의: 따라가지 않는 잎
+    public bool External { get; set; }
+    // 범위 안: 상대 경로, 밖: 절대 경로
+    public string File { get; set; } = "";
+    // 붙일 때의 위치(힌트). 그릴 때는 TrailLocator 가 지금 코드에서 다시 찾는다
+    public Int32 StartLine { get; set; }
+    public Int32 EndLine { get; set; }
+    public Int32 NameLine { get; set; }
+    public Int32 NameColumn { get; set; }
     public bool HasBody { get; set; }
     public string Signature { get; set; } = "";
-    public string BodyHash { get; set; } = "";      // 붙일 때(또는 "지금 코드로" 누를 때)의 본문 지문
+    // 붙일 때(또는 "지금 코드로" 누를 때)의 본문 지문
+    public string BodyHash { get; set; } = "";
     public string Via { get; set; } = "";
     public bool Guess { get; set; }
 
@@ -188,11 +198,12 @@ public sealed class TrailNode
     // 검토 기록과 같은 열쇠(이름|시그니처, 시그니처가 없으면 이름|파일)
     public string Key => KeyOf(Name, Signature, File);
 
-    public static string KeyOf(string name, string signature, string file) => signature.Length > 0 ? $"{name}|{signature}" : $"{name}|{file}";
+    public static string KeyOf(string name, string signature, string file) =>
+        signature.Length > 0 ? $"{name}|{signature}" : $"{name}|{file}";
 
     public string ShortName => TrailText.LastSegment(Name);
 
-    public static TrailNode From(DefinitionTarget target, string? parentId, TrailSite? site, int order) => new()
+    public static TrailNode From(DefinitionTarget target, string? parentId, TrailSite? site, Int32 order) => new()
     {
         Id = Guid.NewGuid().ToString("N")[..12],
         ParentId = parentId,
@@ -231,10 +242,11 @@ public sealed class TrailNode
 // 부모 본문에서 누른 자리. Offset 은 부모 본문 첫 줄 기준(함수가 파일 안에서 옮겨져도 맞게), Line 은 그때의 줄(참고용).
 public sealed class TrailSite
 {
-    public int Offset { get; set; }
-    public int Line { get; set; }
-    public int Column { get; set; }
-    public string Text { get; set; } = "";          // 누른 이름(Move, world_)
+    public Int32 Offset { get; set; }
+    public Int32 Line { get; set; }
+    public Int32 Column { get; set; }
+    // 누른 이름(Move, world_)
+    public string Text { get; set; } = "";
 
     public bool SameSpot(TrailSite other) => Offset == other.Offset && Column == other.Column && Text == other.Text;
 }
@@ -257,7 +269,9 @@ public static partial class TrailStore
     public static bool IsValidId(string id) => IdPattern().IsMatch(id);
 
     public static string PathOf(WorkPaths paths, string id) =>
-        IsValidId(id) ? Path.Combine(DirectoryOf(paths), id + ".json") : throw new ArgumentException($"잘못된 트레일 id: {id}", nameof(id));
+        IsValidId(id)
+            ? Path.Combine(DirectoryOf(paths), id + ".json")
+            : throw new ArgumentException($"잘못된 트레일 id: {id}", nameof(id));
 
     // 최근에 고친 것이 먼저. 깨진 파일은 건너뛴다(목록에서 빠질 뿐 지우지 않는다).
     public static List<Trail> List(WorkPaths paths)
@@ -330,7 +344,7 @@ public static partial class TrailText
     }
 
     // 줄 안의 이름 조각(열 위치, 글자). 키워드·숫자는 빼지 않는다(화면이 CodeColor 의 종류로 거른다).
-    public static IEnumerable<(int Column, string Text)> Identifiers(string text)
+    public static IEnumerable<(Int32 Column, string Text)> Identifiers(string text)
     {
         foreach (Match m in Word().Matches(text))
         {
@@ -339,7 +353,7 @@ public static partial class TrailText
     }
 
     // lines 안에서 name 이 처음 나오는 곳(줄은 1부터, 열은 0부터). 주석·문자열 안은 대충 건너뛴다. 없으면 (0, -1).
-    public static (int Line, int Column) FindName(IReadOnlyList<string> lines, string name)
+    public static (Int32 Line, Int32 Column) FindName(IReadOnlyList<string> lines, string name)
     {
         if (name.Length == 0)
         {
@@ -365,7 +379,7 @@ public static partial class TrailText
     }
 
     // 한 줄에서 이름이 나오는 열들(코드가 옮겨졌을 때 다시 찾기용)
-    public static IEnumerable<int> Occurrences(string text, string name)
+    public static IEnumerable<Int32> Occurrences(string text, string name)
     {
         foreach (Match m in Word().Matches(text))
         {
@@ -377,7 +391,7 @@ public static partial class TrailText
     }
 
     // 원(①…⑳), 넘으면 (21)
-    public static string Circled(int n) => n is >= 1 and <= 20 ? ((char)('①' + n - 1)).ToString() : $"({n})";
+    public static string Circled(Int32 n) => n is >= 1 and <= 20 ? ((char)('①' + n - 1)).ToString() : $"({n})";
 
     [GeneratedRegex(@"[A-Za-z_]\w*")]
     private static partial Regex Word();

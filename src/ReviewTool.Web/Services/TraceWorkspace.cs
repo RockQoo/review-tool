@@ -5,7 +5,8 @@ namespace ReviewTool.Web.Services;
 
 // 대상 목록, 저장된 분석 결과, 진행 중인 재분석을 들고 있는 싱글턴.
 // 분석은 한 번에 하나만 돈다(clangd 가 무겁다).
-public sealed class TraceWorkspace(IConfiguration configuration, IWebHostEnvironment environment, ILogger<TraceWorkspace> logger) : IDisposable
+public sealed class TraceWorkspace(IConfiguration configuration, IWebHostEnvironment environment,
+                                   ILogger<TraceWorkspace> logger) : IDisposable
 {
     private readonly object lock_ = new();
     private readonly Dictionary<string, TraceGraph> graphs_ = [];
@@ -24,7 +25,8 @@ public sealed class TraceWorkspace(IConfiguration configuration, IWebHostEnviron
 
     public IReadOnlyList<string> ListTargets() =>
         Directory.Exists(TargetsDirectory)
-            ? Directory.EnumerateFiles(TargetsDirectory, "*.json").Select(f => Path.GetFileNameWithoutExtension(f)).Order().ToList()
+            ? Directory.EnumerateFiles(TargetsDirectory, "*.json").Select(f => Path.GetFileNameWithoutExtension(f))
+                  .Order().ToList()
             : [];
 
     public TargetConfig LoadConfig(string name) => TargetConfig.Load(Path.Combine(TargetsDirectory, name + ".json"));
@@ -35,7 +37,9 @@ public sealed class TraceWorkspace(IConfiguration configuration, IWebHostEnviron
 
     // C++ 소스가 없고 .csproj·.cs 가 있으면 C# 감지기
     public TargetSuggestion Suggest(string folder) =>
-        ReviewTool.CSharp.CSharpTargetDetector.LooksLikeCSharp(folder) ? ReviewTool.CSharp.CSharpTargetDetector.Suggest(folder) : CppTargetDetector.Suggest(folder);
+        ReviewTool.CSharp.CSharpTargetDetector.LooksLikeCSharp(folder)
+            ? ReviewTool.CSharp.CSharpTargetDetector.Suggest(folder)
+            : CppTargetDetector.Suggest(folder);
 
     public string SaveTarget(TargetConfig config, bool overwrite)
     {
@@ -91,7 +95,8 @@ public sealed class TraceWorkspace(IConfiguration configuration, IWebHostEnviron
         try
         {
             return dir.EnumerateFiles().Any(f => f.Extension is ".sln" or ".slnx" or ".vcxproj" or ".csproj" ||
-                                                 f.Name is "CMakeLists.txt" or "compile_flags.txt" or "compile_commands.json");
+                                                 f.Name is "CMakeLists.txt" or "compile_flags.txt" or
+                                                 "compile_commands.json");
         }
         catch (UnauthorizedAccessException)
         {
@@ -215,7 +220,8 @@ public sealed class TraceWorkspace(IConfiguration configuration, IWebHostEnviron
         }
     }
 
-    private readonly Dictionary<string, (TraceGraph Graph, Task<FreshnessReport> Task, DateTime StartedAt)> freshness_ = [];
+    private readonly Dictionary<string, (TraceGraph Graph, Task<FreshnessReport> Task, DateTime StartedAt)> freshness_ =
+        [];
 
     private FreshnessReport EvaluateFreshness(string name, TraceGraph graph)
     {
@@ -260,14 +266,16 @@ public sealed class TraceWorkspace(IConfiguration configuration, IWebHostEnviron
                     Changed?.Invoke();
                 });
                 var graph = await analyzer.AnalyzeAsync(config, paths, progress, token);
-                SnapshotStore.KeepPrevious(paths);   // 전후 비교의 "직전 분석"
+                // 전후 비교의 "직전 분석"
+                SnapshotStore.KeepPrevious(paths);
                 TraceStore.Save(graph, paths.TraceFile);
                 lock (lock_)
                 {
                     graphs_[name] = graph;
                     indexes_[name] = new TraceIndex(graph);
                 }
-                StatusMessage = $"완료: 함수 {graph.Nodes.Count}개, 호출 {graph.Edges.Count}개, {graph.DurationMs / 1000.0:F1}초";
+                StatusMessage = $"완료: 함수 {graph.Nodes.Count}개, 호출 {graph.Edges.Count}개, " +
+                    $"{graph.DurationMs / 1000.0:F1}초";
             }
             catch (OperationCanceledException)
             {

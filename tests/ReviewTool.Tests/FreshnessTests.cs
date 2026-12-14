@@ -40,7 +40,8 @@ public class FreshnessTests
         var (root, graph, files) = Setup();
         try
         {
-            File.SetLastWriteTimeUtc(files[0], DateTime.UtcNow.AddMinutes(5));   // git checkout 같은 경우
+            // git checkout 같은 경우
+            File.SetLastWriteTimeUtc(files[0], DateTime.UtcNow.AddMinutes(5));
             Assert.Equal(FreshnessState.Fresh, Freshness.Evaluate(graph, files, "cfg1").State);
         }
         finally

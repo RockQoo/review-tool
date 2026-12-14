@@ -64,11 +64,15 @@ public class ConfigTests
             File.WriteAllText(Path.Combine(proj, "Game.vcxproj"), """
                 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
                   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
-                    <ClCompile><PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
+                    <ClCompile>
+                      <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+                    </ClCompile>
                   </ItemDefinitionGroup>
                   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
                     <ClCompile>
-                      <AdditionalIncludeDirectories>$(ProjectDir)Src;$(RepoRoot)3rd\inc;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+                      <AdditionalIncludeDirectories>
+                        $(ProjectDir)Src;$(RepoRoot)3rd\inc;%(AdditionalIncludeDirectories)
+                      </AdditionalIncludeDirectories>
                       <PreprocessorDefinitions>_DEBUG;GAME;%(PreprocessorDefinitions)</PreprocessorDefinitions>
                       <LanguageStandard>stdcpp20</LanguageStandard>
                     </ClCompile>

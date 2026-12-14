@@ -21,7 +21,8 @@ public static class CodeColor
         var keywords = csharp ? CSharpKeywords : CppKeywords;
         var result = new List<List<Token>>(lines.Count);
         var state = State.Normal;
-        var rawEnd = "";   // RawString 이 끝나는 글자(C++: )delim", C#: """)
+        // RawString 이 끝나는 글자(C++: )delim", C#: """)
+        var rawEnd = "";
         foreach (var line in lines)
         {
             var tokens = new List<Token>();
@@ -221,7 +222,7 @@ public static class CodeColor
     private static bool IsIdent(char c) => char.IsLetterOrDigit(c) || c == '_';
 
     // C++ 원시 문자열 시작이면 (여는 부분 길이, 닫는 글자)
-    private static (int OpenLength, string Close)? RawStart(string line, int i)
+    private static (Int32 OpenLength, string Close)? RawStart(string line, Int32 i)
     {
         var p = i;
         foreach (var prefix in new[] { "u8R\"", "uR\"", "UR\"", "LR\"", "R\"" })
@@ -246,7 +247,7 @@ public static class CodeColor
     }
 
     // 축자 문자열의 끝 다음 위치("" 는 건너뜀). 없으면 -1
-    private static int VerbatimEnd(string line, int from)
+    private static Int32 VerbatimEnd(string line, Int32 from)
     {
         for (var i = from; i < line.Length; i++)
         {
@@ -266,23 +267,24 @@ public static class CodeColor
 
     private static readonly HashSet<string> CppKeywords =
     [
-        "alignas", "alignof", "asm", "auto", "bool", "break", "case", "catch", "char", "char8_t", "char16_t", "char32_t",
-        "class", "co_await", "co_return", "co_yield", "concept", "const", "consteval", "constexpr", "constinit",
-        "const_cast", "continue", "decltype", "default", "delete", "do", "double", "dynamic_cast", "else", "enum",
-        "explicit", "export", "extern", "false", "final", "float", "for", "friend", "goto", "if", "inline", "int", "long",
-        "mutable", "namespace", "new", "noexcept", "nullptr", "operator", "override", "private", "protected", "public",
-        "register", "reinterpret_cast", "requires", "return", "short", "signed", "sizeof", "static", "static_assert",
-        "static_cast", "struct", "switch", "template", "this", "thread_local", "throw", "true", "try", "typedef",
-        "typeid", "typename", "union", "unsigned", "using", "virtual", "void", "volatile", "wchar_t", "while",
+        "alignas", "alignof", "asm", "auto", "bool", "break", "case", "catch", "char", "char8_t", "char16_t",
+        "char32_t", "class", "co_await", "co_return", "co_yield", "concept", "const", "consteval", "constexpr",
+        "constinit", "const_cast", "continue", "decltype", "default", "delete", "do", "double", "dynamic_cast", "else",
+        "enum", "explicit", "export", "extern", "false", "final", "float", "for", "friend", "goto", "if", "inline",
+        "int", "long", "mutable", "namespace", "new", "noexcept", "nullptr", "operator", "override", "private",
+        "protected", "public", "register", "reinterpret_cast", "requires", "return", "short", "signed", "sizeof",
+        "static", "static_assert", "static_cast", "struct", "switch", "template", "this", "thread_local", "throw",
+        "true", "try", "typedef", "typeid", "typename", "union", "unsigned", "using", "virtual", "void", "volatile",
+        "wchar_t", "while",
     ];
 
     private static readonly HashSet<string> CSharpKeywords =
     [
-        "abstract", "as", "async", "await", "base", "bool", "break", "byte", "case", "catch", "char", "checked", "class",
-        "const", "continue", "decimal", "default", "delegate", "do", "double", "dynamic", "else", "enum", "event",
-        "explicit", "extern", "false", "finally", "fixed", "float", "for", "foreach", "get", "global", "goto", "if",
-        "implicit", "in", "init", "int", "interface", "internal", "is", "lock", "long", "nameof", "namespace", "new",
-        "null", "object", "operator", "out", "override", "params", "partial", "private", "protected", "public",
+        "abstract", "as", "async", "await", "base", "bool", "break", "byte", "case", "catch", "char", "checked",
+        "class", "const", "continue", "decimal", "default", "delegate", "do", "double", "dynamic", "else", "enum",
+        "event", "explicit", "extern", "false", "finally", "fixed", "float", "for", "foreach", "get", "global", "goto",
+        "if", "implicit", "in", "init", "int", "interface", "internal", "is", "lock", "long", "nameof", "namespace",
+        "new", "null", "object", "operator", "out", "override", "params", "partial", "private", "protected", "public",
         "readonly", "record", "ref", "required", "return", "sbyte", "sealed", "set", "short", "sizeof", "stackalloc",
         "static", "string", "struct", "switch", "this", "throw", "true", "try", "typeof", "uint", "ulong", "unchecked",
         "unsafe", "ushort", "using", "var", "virtual", "void", "volatile", "when", "where", "while", "with", "yield",

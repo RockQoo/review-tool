@@ -5,14 +5,15 @@ using ReviewTool.Cpp;
 //   review-tool analyze <targets/이름.json> [--data <폴더>]
 //   review-tool show    <targets/이름.json> [--data <폴더>]   저장된 결과 요약
 //   review-tool check   <targets/이름.json> [--data <폴더>] [--strict]   점검 규칙(checks). --strict 면 확실도 높음이 있을 때 종료 코드 3
-//   review-tool report  <targets/이름.json> [--entry 이름]... [--source] [--abs-paths] [--out 파일]   공유 보고서(Markdown). 기본은 소스 본문·절대 경로 뺌
+//   review-tool report  <targets/이름.json> [--entry 이름]... [--source] [--abs-paths] [--out 파일]
+//                       공유 보고서(Markdown). 기본은 소스 본문·절대 경로 뺌
 //   review-tool init    <분석할 폴더> [--name 이름] [--force]   폴더를 보고 targets/<이름>.json 을 만든다
 //   review-tool mcp     [--targets <폴더>] [--data <폴더>]      MCP 서버(stdio). Claude Code·Codex 에서 분석 결과 조회
 return await CliMain.RunAsync(args);
 
 internal static class CliMain
 {
-    public static async Task<int> RunAsync(string[] args)
+    public static async Task<Int32> RunAsync(string[] args)
     {
         if (args.Length >= 2 && args[0] == "init")
         {
@@ -25,8 +26,10 @@ internal static class CliMain
         if (args.Length < 2 || args[0] is not ("analyze" or "show" or "probe" or "check" or "report"))
         {
             Console.Error.WriteLine("사용법: review-tool init <폴더> [--name 이름] [--force]");
-            Console.Error.WriteLine("        review-tool analyze|show|check <targets/이름.json> [--data <폴더>] [--strict]");
-            Console.Error.WriteLine("        review-tool report <targets/이름.json> [--entry 이름]... [--source] [--abs-paths] [--out 파일]");
+            Console.Error.WriteLine(
+                "        review-tool analyze|show|check <targets/이름.json> [--data <폴더>] [--strict]");
+            Console.Error.WriteLine(
+                "        review-tool report <targets/이름.json> [--entry 이름]... [--source] [--abs-paths] [--out 파일]");
             return 2;
         }
 
@@ -60,7 +63,9 @@ internal static class CliMain
                     continue;
                 }
                 var wanted = args[i + 1];
-                var found = loaded.EntryPoints.Where(e => e.Label == wanted || e.NodeId == wanted).Select(e => e.NodeId).Distinct().ToList();
+                var found =
+                    loaded.EntryPoints.Where(e => e.Label == wanted || e.NodeId == wanted).Select(e => e.NodeId)
+                        .Distinct().ToList();
                 if (found.Count == 0)
                 {
                     Console.Error.WriteLine($"진입점을 찾지 못함: {wanted}");
@@ -134,7 +139,7 @@ internal static class CliMain
     }
 
     // MCP 서버(stdio). 표준 출력은 프로토콜 전용이라 안내·오류는 표준 오류로만 쓴다.
-    private static async Task<int> RunMcpAsync(string[] args)
+    private static async Task<Int32> RunMcpAsync(string[] args)
     {
         var repo = FindRepoRoot();
         var targets = Option(args, "--targets") ?? Path.Combine(repo, "targets");
@@ -143,14 +148,17 @@ internal static class CliMain
         using var input = new StreamReader(Console.OpenStandardInput(), utf8);
         await using var output = new StreamWriter(Console.OpenStandardOutput(), utf8) { AutoFlush = false };
         Console.Error.WriteLine($"[review-tool mcp] 대상 {targets} · 결과 {data}");
-        var server = new ReviewTool.Cli.Mcp.McpServer(new ReviewTool.Cli.Mcp.McpTools(targets, data), input, output, Console.Error);
+        var server =
+            new ReviewTool.Cli.Mcp.McpServer(new ReviewTool.Cli.Mcp.McpTools(targets, data), input, output,
+                                             Console.Error);
         await server.RunAsync(CancellationToken.None);
         return 0;
     }
 
     private static void PrintSummary(TraceGraph graph)
     {
-        Console.WriteLine($"대상 {graph.TargetName} · 진입점 {graph.EntryPoints.Count} · 노드 {graph.Nodes.Count} · 호출 {graph.Edges.Count} · {graph.DurationMs / 1000.0:F1}초");
+        Console.WriteLine($"대상 {graph.TargetName} · 진입점 {graph.EntryPoints.Count} · 노드 {graph.Nodes.Count}" +
+            $" · 호출 {graph.Edges.Count} · {graph.DurationMs / 1000.0:F1}초");
         foreach (var group in graph.EntryPoints.GroupBy(e => e.Group))
         {
             Console.WriteLine($"  {group.Key}: {string.Join(", ", group.Select(e => e.Label))}");
@@ -161,7 +169,7 @@ internal static class CliMain
         }
     }
 
-    private static int Init(string[] args)
+    private static Int32 Init(string[] args)
     {
         // C++ 소스가 없고 .csproj·.cs 가 있으면 C# 감지기
         var suggestion = ReviewTool.CSharp.CSharpTargetDetector.LooksLikeCSharp(args[1])
@@ -183,10 +191,12 @@ internal static class CliMain
         var how = config.Language == "csharp" ? "언어 C# (Roslyn)" : $"컴파일 옵션: {config.Cpp.CompileFrom}";
         var ext = config.Language == "csharp" ? ".cs" : ".cpp";
         Console.WriteLine($"  {how} · 범위 {(config.Include.Count == 0 ? "전체" : string.Join(", ", config.Include))}" +
-                          $"{(config.Exclude.Count > 0 ? " 제외 " + string.Join(", ", config.Exclude) : "")} · {ext} {suggestion.SourceCount}개");
+                          $"{(config.Exclude.Count > 0 ? " 제외 " + string.Join(", ", config.Exclude) : "")}" +
+                          $" · {ext} {suggestion.SourceCount}개");
         foreach (var p in suggestion.Presets)
         {
-            Console.WriteLine($"  [{(p.Enabled ? "x" : " ")}] {p.Preset.Name}: {p.Matches}개 {string.Join(", ", p.Samples)}");
+            Console.WriteLine($"  [{(p.Enabled ? "x" : " ")}] {p.Preset.Name}: {p.Matches}개 " +
+                $"{string.Join(", ", p.Samples)}");
         }
         foreach (var n in suggestion.Notes)
         {

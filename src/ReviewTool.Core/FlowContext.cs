@@ -34,15 +34,20 @@ public static class FlowContext
         }
         sb.Append("\n\n");
         sb.Append("- 대상: ").Append(graph.TargetName).Append(" (").Append(graph.Language).Append(")\n");
-        sb.Append("- 분석 시각: ").Append(graph.AnalyzedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)).Append(" (정적 분석, review-tool)\n");
+        sb.Append("- 분석 시각: ")
+            .Append(graph.AnalyzedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture))
+            .Append(" (정적 분석, review-tool)\n");
         if (entry is not null)
         {
             sb.Append("- 진입점: ").Append(entry.Label).Append(" · ").Append(entry.Group)
               .Append(" · 등록 ").Append(entry.RegisteredAt).Append('\n');
         }
-        sb.Append("- 경로: ").Append(string.Join(" → ", nodes.Select(n => TraceQueries.ShortName(n.Name)))).Append("\n\n");
+        sb.Append("- 경로: ").Append(string.Join(" → ", nodes.Select(n => TraceQueries.ShortName(n.Name))))
+            .Append("\n\n");
 
-        var changed = options.ChangedFiles is { Count: > 0 } c ? new HashSet<string>(c, StringComparer.OrdinalIgnoreCase) : null;
+        var changed = options.ChangedFiles is { Count: > 0 } c
+            ? new HashSet<string>(c, StringComparer.OrdinalIgnoreCase)
+            : null;
         var fence = graph.Language switch { "cpp" => "cpp", "csharp" => "csharp", _ => "" };
         var notes = new List<string>();
 
@@ -52,7 +57,8 @@ public static class FlowContext
             sb.Append("## ").Append(i + 1).Append(". ").Append(n.Name);
             if (n.Kind != NodeKind.External)
             {
-                sb.Append("  (").Append(n.File).Append(':').Append(n.StartLine).Append('-').Append(n.EndLine).Append(')');
+                sb.Append("  (").Append(n.File).Append(':').Append(n.StartLine).Append('-').Append(n.EndLine)
+                    .Append(')');
             }
             sb.Append('\n');
 
@@ -64,7 +70,8 @@ public static class FlowContext
                   .Append(lines.Count > 0 ? string.Join(",", lines) : "?");
                 if (edge is not null && TraceQueries.IsGuess(edge))
                 {
-                    sb.Append(" — **추정 연결**(").Append(edge.Resolution).Append("): ").Append(TraceQueries.ResolutionHint(edge.Resolution));
+                    sb.Append(" — **추정 연결**(").Append(edge.Resolution).Append("): ")
+                        .Append(TraceQueries.ResolutionHint(edge.Resolution));
                 }
                 sb.Append('\n');
             }
@@ -96,7 +103,8 @@ public static class FlowContext
             if (n.Implementations.Count > 0)
             {
                 sb.Append("구현 후보(추정): ")
-                  .Append(string.Join(", ", n.Implementations.Select(im => $"{im.Name} ({im.File}:{im.Line})"))).Append('\n');
+                  .Append(string.Join(", ", n.Implementations.Select(im => $"{im.Name} ({im.File}:{im.Line})")))
+                  .Append('\n');
             }
             sb.Append('\n');
         }

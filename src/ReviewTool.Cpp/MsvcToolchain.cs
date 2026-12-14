@@ -27,7 +27,8 @@ public sealed record MsvcToolchain(string ToolsVersion, IReadOnlyList<string> Sy
         }
 
         var install = Run(vswhere, "-latest", "-prerelease", "-products", "*",
-                          "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath");
+                          "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property",
+                          "installationPath");
         if (string.IsNullOrWhiteSpace(install))
         {
             diagnostics.Add("C++ 도구가 설치된 Visual Studio 를 찾지 못했습니다.");
@@ -39,7 +40,9 @@ public sealed record MsvcToolchain(string ToolsVersion, IReadOnlyList<string> Sy
         var version = File.Exists(defaultFile) ? File.ReadAllText(defaultFile).Trim() : null;
         if (version is null || !Directory.Exists(Path.Combine(msvcRoot, version)))
         {
-            version = Directory.EnumerateDirectories(msvcRoot).Select(Path.GetFileName).OrderByDescending(v => Version.TryParse(v, out var x) ? x : new Version()).FirstOrDefault();
+            version =
+                Directory.EnumerateDirectories(msvcRoot).Select(Path.GetFileName)
+                    .OrderByDescending(v => Version.TryParse(v, out var x) ? x : new Version()).FirstOrDefault();
         }
         if (version is null)
         {
@@ -49,7 +52,9 @@ public sealed record MsvcToolchain(string ToolsVersion, IReadOnlyList<string> Sy
 
         var includes = new List<string> { Path.Combine(msvcRoot, version!, "include") };
 
-        var kits = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), @"Windows Kits\10\Include");
+        var kits =
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+                         @"Windows Kits\10\Include");
         if (Directory.Exists(kits))
         {
             var sdk = Directory.EnumerateDirectories(kits)

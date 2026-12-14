@@ -7,7 +7,7 @@ namespace ReviewTool.Core;
 public static partial class CodeFingerprint
 {
     // 지문 계산 방식이 바뀌면 올린다. 방식이 다른 두 결과의 본문은 비교하지 않는다(전부 "바뀜"으로 보이므로).
-    public const int Version = 2;
+    public const Int32 Version = 2;
 
     public static string Body(string code) => Freshness.HashText(Normalize(code));
 
@@ -39,7 +39,7 @@ public static partial class CodeFingerprint
     private static bool IsWord(char c) => char.IsLetterOrDigit(c) || c == '_';
 
     // next 가 있으면 target 바로 뒤가 next 인 곳(두 글자 토큰, 예: "=>")
-    private static int IndexOutsideLiterals(string text, char target, char next = '\0')
+    private static Int32 IndexOutsideLiterals(string text, char target, char next = '\0')
     {
         var quote = '\0';
         for (var i = 0; i < text.Length; i++)
@@ -69,6 +69,7 @@ public static partial class CodeFingerprint
     }
 
     // 리터럴(보존) | 주석 | 공백. 원시 문자열 R"(...)" 은 드물어 일반 문자열로 처리한다.
-    [GeneratedRegex(@"(?<lit>""(?:\\.|[^""\\\n])*""|'(?:\\.|[^'\\\n])*')|//[^\n]*|/\*.*?\*/|\s+", RegexOptions.Singleline)]
+    [GeneratedRegex(@"(?<lit>""(?:\\.|[^""\\\n])*""|'(?:\\.|[^'\\\n])*')|//[^\n]*|/\*.*?\*/|\s+",
+                    RegexOptions.Singleline)]
     private static partial Regex Tokens();
 }

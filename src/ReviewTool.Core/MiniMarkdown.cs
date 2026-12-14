@@ -14,7 +14,8 @@ public static partial class MiniMarkdown
         var sb = new StringBuilder();
         var lines = markdown.Replace("\r\n", "\n").Split('\n');
         var inCode = false;
-        string? list = null;   // "ul" | "ol"
+        // "ul" | "ol"
+        string? list = null;
 
         void CloseList()
         {
@@ -41,7 +42,8 @@ public static partial class MiniMarkdown
             }
             if (raw.Trim().Length == 0)
             {
-                CloseList();   // 문단 간격은 CSS(p 여백)로
+                // 문단 간격은 CSS(p 여백)로
+                CloseList();
                 continue;
             }
             if (HorizontalRule().IsMatch(raw))
@@ -55,8 +57,10 @@ public static partial class MiniMarkdown
             if (heading.Success)
             {
                 CloseList();
-                var level = Math.Min(heading.Groups[1].Length + 2, 6);   // # → h3 (화면 안 작은 제목)
-                sb.Append("<h").Append(level).Append('>').Append(Inline(heading.Groups[2].Value)).Append("</h").Append(level).Append('>');
+                // # → h3 (화면 안 작은 제목)
+                var level = Math.Min(heading.Groups[1].Length + 2, 6);
+                sb.Append("<h").Append(level).Append('>').Append(Inline(heading.Groups[2].Value)).Append("</h")
+                    .Append(level).Append('>');
                 continue;
             }
             var item = ListItem().Match(raw);
@@ -99,7 +103,8 @@ public static partial class MiniMarkdown
         for (var i = 0; i < parts.Length; i++)
         {
             var encoded = WebUtility.HtmlEncode(parts[i].Replace('\u0001', ' ').Replace('\u0002', ' '));
-            if (i % 2 == 1 && i < parts.Length - 1)   // 짝이 맞는 백틱 안
+            // 짝이 맞는 백틱 안
+            if (i % 2 == 1 && i < parts.Length - 1)
             {
                 sb.Append('\u0001').Append(codes.Count).Append('\u0002');
                 codes.Add("<code>" + encoded + "</code>");
@@ -107,12 +112,13 @@ public static partial class MiniMarkdown
             }
             if (i % 2 == 1)
             {
-                sb.Append('`');   // 짝 없는 백틱은 글자로
+                // 짝 없는 백틱은 글자로
+                sb.Append('`');
             }
             sb.Append(encoded);
         }
         var html = Bold().Replace(sb.ToString(), "<b>$1</b>");
-        return CodeSlot().Replace(html, m => codes[int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture)]);
+        return CodeSlot().Replace(html, m => codes[Int32.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture)]);
     }
 
     [GeneratedRegex("\u0001(\\d+)\u0002")]

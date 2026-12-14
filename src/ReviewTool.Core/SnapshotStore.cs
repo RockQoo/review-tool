@@ -15,7 +15,8 @@ public static class SnapshotStore
     public static string DirectoryPath(WorkPaths paths) => Path.Combine(paths.Directory, "snapshots");
 
     // 쓰기용: 없으면 만든다
-    public static string Directory(WorkPaths paths) => System.IO.Directory.CreateDirectory(DirectoryPath(paths)).FullName;
+    public static string Directory(WorkPaths paths) =>
+        System.IO.Directory.CreateDirectory(DirectoryPath(paths)).FullName;
 
     // 새 결과를 저장하기 직전에 부른다: 지금 trace.json 을 previous.json 으로 옮겨 둔다.
     public static void KeepPrevious(WorkPaths paths)
@@ -55,7 +56,9 @@ public static class SnapshotStore
     }
 
     public static TraceGraph? Load(WorkPaths paths, string id) =>
-        id.Any(c => c is '/' or '\\' or '.') ? null : TraceStore.TryLoad(Path.Combine(DirectoryPath(paths), id + ".json"));
+        id.Any(c => c is '/' or '\\' or '.')
+            ? null
+            : TraceStore.TryLoad(Path.Combine(DirectoryPath(paths), id + ".json"));
 
     private static string Label(string id, DateTimeOffset analyzedAt) =>
         (id == PreviousId ? "직전 분석" : "저장한 기준") + $" ({analyzedAt.ToLocalTime():MM-dd HH:mm})";
@@ -66,9 +69,11 @@ public static class SnapshotStore
         try
         {
             using var stream = File.OpenRead(file);
-            var buffer = new byte[Math.Min(stream.Length, 4096)];
+            var buffer = new Byte[Math.Min(stream.Length, 4096)];
             var read = stream.Read(buffer, 0, buffer.Length);
-            var reader = new System.Text.Json.Utf8JsonReader(buffer.AsSpan(0, read), isFinalBlock: read == stream.Length, state: default);
+            var reader =
+                new System.Text.Json.Utf8JsonReader(buffer.AsSpan(0, read), isFinalBlock: read == stream.Length,
+                                                    state: default);
             while (reader.Read())
             {
                 if (reader.TokenType == System.Text.Json.JsonTokenType.PropertyName && reader.CurrentDepth == 1 &&
@@ -76,13 +81,16 @@ public static class SnapshotStore
                 {
                     return reader.GetDateTimeOffset();
                 }
-                if (reader.CurrentDepth == 1 && reader.TokenType is System.Text.Json.JsonTokenType.StartArray or System.Text.Json.JsonTokenType.StartObject)
+                if (reader.CurrentDepth == 1 &&
+                    reader.TokenType is System.Text.Json.JsonTokenType.StartArray or
+                    System.Text.Json.JsonTokenType.StartObject)
                 {
                     reader.Skip();
                 }
             }
         }
-        catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or InvalidOperationException or FormatException)
+        catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or InvalidOperationException or
+                                   FormatException)
         {
         }
         return null;

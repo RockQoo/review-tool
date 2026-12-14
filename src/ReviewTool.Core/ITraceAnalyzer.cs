@@ -12,7 +12,7 @@ public interface ITraceAnalyzer
     IEnumerable<string> EnumerateInputs(TargetConfig config);
 }
 
-public sealed record AnalysisProgress(string Stage, string Message, int Done = 0, int Total = 0);
+public sealed record AnalysisProgress(string Stage, string Message, Int32 Done = 0, Int32 Total = 0);
 
 // 이 도구가 대상마다 쓰는 폴더. 원본 저장소가 아니라 이 도구 쪽(data/<이름>/)에 둔다.
 public sealed class WorkPaths

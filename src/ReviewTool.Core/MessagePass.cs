@@ -10,7 +10,7 @@ namespace ReviewTool.Core;
 // 찾은 것은 모두 추정이다. 보내는 곳은 분석한 함수(진입점에서 닿은 함수) 안에서만 찾는다.
 public static partial class MessagePass
 {
-    public sealed record Result(int Sends, int Receives, int Linked, int Tagged);
+    public sealed record Result(Int32 Sends, Int32 Receives, Int32 Linked, Int32 Tagged);
 
     private sealed record Compiled(MessageChannel Channel, Regex? Send, Regex? Key, Regex? KeyName, Regex? Receive);
 
@@ -18,7 +18,9 @@ public static partial class MessagePass
     {
         var channels = config.Channels.Where(c => c.Name.Length > 0).Select(c => new Compiled(c,
             Make(c.Send), Make(c.Key), Make(c.KeyName), Make(c.Receive))).ToList();
-        graph.Channels = channels.Select(c => new ChannelInfo { Name = c.Channel.Name, CrossProcess = c.Channel.CrossProcess }).ToList();
+        graph.Channels =
+            channels.Select(c => new ChannelInfo { Name = c.Channel.Name, CrossProcess = c.Channel.CrossProcess })
+                .ToList();
         graph.Messages.Clear();
         var codeTags = config.Tags.Where(t => t.Name.Length > 0 && !string.IsNullOrWhiteSpace(t.Code))
             .Select(t => (t.Name, Regex: new Regex(t.Code, RegexOptions.CultureInvariant))).ToList();
@@ -49,8 +51,16 @@ public static partial class MessagePass
             }
             graph.Messages.Add(new MessageSite
             {
-                Channel = c.Channel.Name, Key = entry.Label, Role = MessageRole.Receive, NodeId = entry.NodeId,
-                Site = new SourceRef { File = entry.RegisteredAt.File, Line = entry.RegisteredAt.Line, Column = entry.RegisteredAt.Column },
+                Channel = c.Channel.Name,
+                Key = entry.Label,
+                Role = MessageRole.Receive,
+                NodeId = entry.NodeId,
+                Site = new SourceRef
+                {
+                    File = entry.RegisteredAt.File,
+                    Line = entry.RegisteredAt.Line,
+                    Column = entry.RegisteredAt.Column
+                },
                 How = "등록",
             });
         }
@@ -65,10 +75,11 @@ public static partial class MessagePass
         string.IsNullOrWhiteSpace(pattern) ? null : new Regex(pattern, RegexOptions.CultureInvariant);
 
     // 본문 줄(1부터 세는 줄 번호와 함께). 파일을 읽을 수 없으면 저장된 코드(잘렸을 수 있음).
-    internal static List<(int Line, string Text)> BodyLines(TargetConfig config, TraceNode node, Func<string, string[]> readLines)
+    internal static List<(Int32 Line, string Text)> BodyLines(TargetConfig config, TraceNode node,
+                                                              Func<string, string[]> readLines)
     {
         var lines = readLines(Path.Combine(config.Root, node.File));
-        var result = new List<(int, string)>();
+        var result = new List<(Int32, string)>();
         if (lines.Length >= node.EndLine && node.StartLine >= 1 && node.EndLine >= node.StartLine)
         {
             for (var l = node.StartLine; l <= node.EndLine; l++)
@@ -86,15 +97,17 @@ public static partial class MessagePass
     }
 
     // 함수 하나의 보내는 곳·받는 곳(테스트용 입구)
-    public static List<MessageSite> Scan(MessageChannel channel, TraceNode node, List<(int Line, string Text)> body)
+    public static List<MessageSite> Scan(MessageChannel channel, TraceNode node, List<(Int32 Line, string Text)> body)
     {
         var output = new List<MessageSite>();
-        ScanBody(new Compiled(channel, Make(channel.Send), Make(channel.Key), Make(channel.KeyName), Make(channel.Receive)),
+        ScanBody(
+            new Compiled(channel, Make(channel.Send), Make(channel.Key), Make(channel.KeyName), Make(channel.Receive)),
                  node, body, output);
         return output;
     }
 
-    private static void ScanBody(Compiled c, TraceNode node, List<(int Line, string Text)> body, List<MessageSite> output)
+    private static void ScanBody(Compiled c, TraceNode node, List<(Int32 Line, string Text)> body,
+                                 List<MessageSite> output)
     {
         // 시그니처(첫 '{' 앞)는 받은 인자라 보내는 곳·변수 선언으로 보지 않는다
         var code = body.Select(b => StripComment(b.Text)).ToList();
@@ -174,17 +187,23 @@ public static partial class MessagePass
 
     private static bool Accept(Compiled c, string key) => c.KeyName is null || c.KeyName.IsMatch(key);
 
-    private static MessageSite Site(Compiled c, string key, MessageRole role, TraceNode node, int line, int column, string how) => new()
-    {
-        Channel = c.Channel.Name, Key = key, Role = role, NodeId = node.Id,
-        Site = new SourceRef { File = node.File, Line = line, Column = column },
-        How = how,
-    };
+    private static MessageSite Site(Compiled c, string key, MessageRole role, TraceNode node, Int32 line, Int32 column,
+                                    string how) =>
+        new()
+        {
+            Channel = c.Channel.Name,
+            Key = key,
+            Role = role,
+            NodeId = node.Id,
+            Site = new SourceRef { File = node.File, Line = line, Column = column },
+            How = how,
+        };
 
     // "Common::W2ZLeaveZone leave{}" 처럼 변수 이름 바로 앞에 오는 단어들(타입 후보, 마지막 :: 뒤). 순서대로.
     // "return leave;" 의 return 같은 것도 섞이므로 부르는 쪽이 이름 모양으로 거른다.
     internal static IEnumerable<string> DeclaredTypes(string text, string variable) =>
-        Regex.Matches(text, $@"(?<type>[A-Za-z_]\w*)\s*[&*]?\s+{Regex.Escape(variable)}\s*(?:[{{=;(,)\[]|$)", RegexOptions.Multiline)
+        Regex.Matches(text, $@"(?<type>[A-Za-z_]\w*)\s*[&*]?\s+{Regex.Escape(variable)}\s*(?:[{{=;(,)\[]|$)",
+                      RegexOptions.Multiline)
              .Select(m => m.Groups["type"].Value);
 
     private static string StripComment(string line)
@@ -198,7 +217,7 @@ public static partial class MessagePass
     private static partial Regex Identifier();
 
     // 같은 프로세스 안 메시지: 보낸 함수 → 같은 이름을 받는 함수. 받는 곳이 여러 프로세스에 있으면 보낸 쪽과 같은 프로세스만.
-    private static int LinkInProcess(TraceGraph graph)
+    private static Int32 LinkInProcess(TraceGraph graph)
     {
         var inProcess = graph.Channels.Where(c => !c.CrossProcess).Select(c => c.Name).ToHashSet();
         if (inProcess.Count == 0)
@@ -207,11 +226,13 @@ public static partial class MessagePass
         }
         var processes = new ProcessMap(graph);
         var receivers = graph.Messages.Where(m => m.Role == MessageRole.Receive && inProcess.Contains(m.Channel))
-            .GroupBy(m => (m.Channel, m.Key)).ToDictionary(g => g.Key, g => g.Select(m => m.NodeId).Distinct().ToList());
+            .GroupBy(m => (m.Channel, m.Key))
+            .ToDictionary(g => g.Key, g => g.Select(m => m.NodeId).Distinct().ToList());
         var existing = graph.Edges.Select(e => (e.From, e.To)).ToHashSet();
         var made = new Dictionary<(string, string), TraceEdge>();
         var linked = 0;
-        foreach (var send in graph.Messages.Where(m => m.Role == MessageRole.Send && inProcess.Contains(m.Channel)).ToList())
+        foreach (var send in graph.Messages.Where(m => m.Role == MessageRole.Send && inProcess.Contains(m.Channel))
+                                 .ToList())
         {
             if (!receivers.TryGetValue((send.Channel, send.Key), out var targets))
             {
@@ -226,15 +247,18 @@ public static partial class MessagePass
                 {
                     if (!existing.Add((send.NodeId, to)))
                     {
-                        continue;   // 이미 정적 호출로 이어져 있음
+                        // 이미 정적 호출로 이어져 있음
+                        continue;
                     }
-                    edge = made[(send.NodeId, to)] = new TraceEdge { From = send.NodeId, To = to, Resolution = "Message" };
+                    edge =
+                        made[(send.NodeId, to)] = new TraceEdge { From = send.NodeId, To = to, Resolution = "Message" };
                     graph.Edges.Add(edge);
                     linked++;
                 }
                 if (!edge.CallSites.Any(s => s.Line == send.Site.Line))
                 {
-                    edge.CallSites.Add(new SourceRef { File = send.Site.File, Line = send.Site.Line, Column = send.Site.Column });
+                    edge.CallSites.Add(
+                        new SourceRef { File = send.Site.File, Line = send.Site.Line, Column = send.Site.Column });
                 }
             }
         }
@@ -242,7 +266,8 @@ public static partial class MessagePass
     }
 
     // 본문 규칙(tags[].code)에 걸린 줄. 첫 줄(시그니처)과 주석은 보지 않는다.
-    internal static List<TaggedLine> TagLines(List<(string Name, Regex Regex)> rules, List<(int Line, string Text)> body)
+    internal static List<TaggedLine> TagLines(List<(string Name, Regex Regex)> rules,
+                                              List<(Int32 Line, string Text)> body)
     {
         var result = new List<TaggedLine>();
         if (rules.Count == 0)
@@ -261,7 +286,7 @@ public static partial class MessagePass
         return result;
     }
 
-    private static int ApplyTags(TargetConfig config, TraceGraph graph)
+    private static Int32 ApplyTags(TargetConfig config, TraceGraph graph)
     {
         var rules = config.Tags.Where(t => t.Name.Length > 0 && t.Pattern.Length > 0)
             .Select(t => (t.Name, Regex: new Regex(t.Pattern, RegexOptions.CultureInvariant))).ToList();

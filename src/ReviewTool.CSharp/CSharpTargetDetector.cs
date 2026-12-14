@@ -8,13 +8,23 @@ public static class CSharpTargetDetector
     // 앞의 셋이 구체적인 등록 모양, 넷째는 넓은 규칙(앞의 것이 하나도 없을 때만), 다섯째·여섯째는 찾으면 함께 켠다.
     public static readonly EntryPreset[] Presets =
     [
-        new("메서드 등록", @"\bRegister\w*\s*(?:<[^>()]*>)?\s*\(\s*(?:[\w.]+\s*,\s*)?(?:(?<class>[A-Z]\w*)\.|[a-z_]\w*\.)?(?<method>[A-Z]\w+)\s*\)", ["**/*.cs"],
-            "dispatcher.Register(PacketId.X, HandleX) / Register<C2SLogin>(OnLogin) 처럼 메서드 이름을 넘기는 등록", Kind: EntryKind.Packet),
-        new("핸들러 특성", @"\[\s*(?:Packet)?Handler\b[^\]]*\]\s*(?:\[[^\]]*\]\s*)*(?:(?:public|internal|private|protected|static|async|override|virtual)\s+)*[\w<>\[\]?.,]+\s+(?<method>\w+)\s*\(", ["**/*.cs"],
+        new("메서드 등록",
+            @"\bRegister\w*\s*(?:<[^>()]*>)?\s*\(\s*(?:[\w.]+\s*,\s*)?" +
+            @"(?:(?<class>[A-Z]\w*)\.|[a-z_]\w*\.)?(?<method>[A-Z]\w+)\s*\)", ["**/*.cs"],
+            "dispatcher.Register(PacketId.X, HandleX) / Register<C2SLogin>(OnLogin) 처럼 메서드 이름을 넘기는 등록",
+            Kind: EntryKind.Packet),
+        new("핸들러 특성",
+            @"\[\s*(?:Packet)?Handler\b[^\]]*\]\s*(?:\[[^\]]*\]\s*)*" +
+            @"(?:(?:public|internal|private|protected|static|async|override|virtual)\s+)*" +
+            @"[\w<>\[\]?.,]+\s+(?<method>\w+)\s*\(", ["**/*.cs"],
             "[PacketHandler(...)] 처럼 특성을 단 메서드", Kind: EntryKind.Packet),
-        new("API 컨트롤러 액션", @"\[\s*Http(?:Get|Post|Put|Delete|Patch)\b[^\]]*\]\s*(?:\[[^\]]*\]\s*)*public\s+(?:async\s+)?[\w<>\[\]?.,]+\s+(?<method>\w+)\s*\(", ["**/*.cs"],
+        new("API 컨트롤러 액션",
+            @"\[\s*Http(?:Get|Post|Put|Delete|Patch)\b[^\]]*\]\s*(?:\[[^\]]*\]\s*)*public\s+(?:async\s+)?" +
+            @"[\w<>\[\]?.,]+\s+(?<method>\w+)\s*\(", ["**/*.cs"],
             "[HttpPost] public ... Action(...) — 웹 API 서버", Kind: EntryKind.Packet),
-        new("Handle 로 시작하는 메서드", @"^[ \t]*(?:(?:public|internal|private|protected|static|async|override|virtual)\s+)+[\w<>\[\]?.,]+\s+(?<method>Handle\w+)\s*\(", ["**/*.cs"],
+        new("Handle 로 시작하는 메서드",
+            @"^[ \t]*(?:(?:public|internal|private|protected|static|async|override|virtual)\s+)+" +
+            @"[\w<>\[\]?.,]+\s+(?<method>Handle\w+)\s*\(", ["**/*.cs"],
             "등록 코드를 못 찾을 때 쓰는 넓은 규칙: HandleXxx 메서드 정의 전부", Kind: EntryKind.Packet),
         new("시작 함수", @"\bstatic\s+(?:async\s+)?(?:void|int|Task(?:<int>)?)\s+(?<method>Main)\s*\(", ["**/*.cs"],
             "static void Main(...) — 시작 순서를 흐름 요약으로 본다(최상위 문(top-level statements)은 아직 못 잡음)", Kind: EntryKind.Start),
@@ -26,7 +36,8 @@ public static class CSharpTargetDetector
         Name = "패킷",
         CrossProcess = true,
         Send = @"\bSend\w*\s*(?:<[^>()]*>)?\s*\(",
-        Key = @"\b(?:PacketId|PacketType|Opcode|MsgId|ProtocolId)\.(?<key>\w+)|\bnew\s+(?<key>[A-Z][A-Za-z0-9]?2[A-Z]\w+)\b",
+        Key = @"\b(?:PacketId|PacketType|Opcode|MsgId|ProtocolId)\.(?<key>\w+)" +
+            @"|\bnew\s+(?<key>[A-Z][A-Za-z0-9]?2[A-Z]\w+)\b",
         KeyName = @"^[A-Z][A-Za-z0-9]?2[A-Z]\w+$",
         Receive = @"\bcase\s+(?:\w+\.)*(?:PacketId|PacketType|Opcode|MsgId|ProtocolId)\.(?<key>\w+)",
     };
@@ -84,7 +95,8 @@ public static class CSharpTargetDetector
         };
         var tests = SourceFiles.Directories(root, maxDepth: 3)
             .Select(d => Path.GetRelativePath(root, d).Replace('\\', '/'))
-            .Where(d => d.Split('/')[^1].EndsWith("Tests", StringComparison.OrdinalIgnoreCase) || d.Split('/')[^1] is "tests" or "test")
+            .Where(d => d.Split('/')[^1].EndsWith("Tests", StringComparison.OrdinalIgnoreCase) ||
+                   d.Split('/')[^1] is "tests" or "test")
             .ToList();
         foreach (var t in tests)
         {
@@ -112,12 +124,16 @@ public static class CSharpTargetDetector
         for (var i = 0; i < Presets.Length; i++)
         {
             var found = all.Where(f => ReferenceEquals(f.Rule, rules[i])).ToList();
-            var samples = found.Select(f => f.ClassName is null ? f.Method : $"{f.ClassName}.{f.Method}").Distinct().Take(4).ToList();
+            var samples =
+                found.Select(f => f.ClassName is null ? f.Method : $"{f.ClassName}.{f.Method}").Distinct().Take(4)
+                    .ToList();
             var count = found.Select(f => (f.ClassName, f.Method)).Distinct().Count();
             if (Presets[i].Name == CSharpTraceAnalyzer.StartRule)
             {
                 // 최상위 문(top-level statements) 파일도 시작 지점이다(정규식으로는 못 찾아 구문으로 센다)
-                var topLevel = files.Where(HasTopLevelStatements).Select(f => Path.GetRelativePath(root, f).Replace('\\', '/')).ToList();
+                var topLevel =
+                    files.Where(HasTopLevelStatements).Select(f => Path.GetRelativePath(root, f).Replace('\\', '/'))
+                        .ToList();
                 count += topLevel.Count;
                 samples.AddRange(topLevel.Take(4 - Math.Min(4, samples.Count)).Select(f => $"최상위 문({f})"));
             }

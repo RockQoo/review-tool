@@ -8,15 +8,16 @@ namespace ReviewTool.Cpp;
 // 호출 조회가 모두 끝난 뒤에 돈다. 파일을 열면 동적 색인이 호출 기록을 가릴 수 있어서(CLAUDE.md) 순서가 중요하다.
 internal static partial class TypePass
 {
-    public const int MaxTypes = 400;
+    public const Int32 MaxTypes = 400;
 
-    public sealed record Result(int Collected, int Missing);
+    public sealed record Result(Int32 Collected, Int32 Missing);
 
-    private const int KindClass = 5, KindStruct = 23, KindMethod = 6, KindField = 8, KindConstructor = 9,
+    private const Int32 KindClass = 5, KindStruct = 23, KindMethod = 6, KindField = 8, KindConstructor = 9,
                       KindVariable = 13, KindProperty = 7, KindFunction = 12;
 
     public static async Task<Result> CollectAsync(TargetConfig config, TraceGraph graph, ClangdSession session,
-                                                  Func<string, bool> filter, Func<string, string[]> readLines, CancellationToken ct)
+                                                  Func<string, bool> filter, Func<string, string[]> readLines,
+                                                  CancellationToken ct)
     {
         graph.Types.Clear();
         var wanted = graph.Nodes.Values.Select(SystemMap.ClassOf)
@@ -24,7 +25,7 @@ internal static partial class TypePass
             .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
         var queue = new Queue<string>(wanted);
         var done = new HashSet<string>(StringComparer.Ordinal);
-        var located = new List<(string Name, string Path, string Rel, int Line0, string Kind)>();
+        var located = new List<(string Name, string Path, string Rel, Int32 Line0, string Kind)>();
         var missing = 0;
         while (queue.Count > 0 && located.Count < MaxTypes)
         {
@@ -81,14 +82,17 @@ internal static partial class TypePass
                 var symbol = FindSymbol(symbols, shortName, line0);
                 var type = new TypeInfo
                 {
-                    Name = name, Kind = kind, File = rel, Line = line0 + 1,
+                    Name = name,
+                    Kind = kind,
+                    File = rel,
+                    Line = line0 + 1,
                     Bases = [.. Bases(lines, line0, shortName)],
                 };
                 if (symbol?["children"] is JsonArray children)
                 {
                     foreach (var child in children.OfType<JsonObject>())
                     {
-                        var memberKind = child["kind"]?.GetValue<int>() switch
+                        var memberKind = child["kind"]?.GetValue<Int32>() switch
                         {
                             KindField or KindVariable or KindProperty => "field",
                             KindMethod or KindFunction => "method",
@@ -114,8 +118,9 @@ internal static partial class TypePass
         return new Result(graph.Types.Count, missing);
     }
 
-    private static async Task<(string Path, string Rel, int Line0, string Kind)?> LocateAsync(
-        TargetConfig config, ClangdSession session, Func<string, bool> filter, Func<string, string[]> readLines, string name, CancellationToken ct)
+    private static async Task<(string Path, string Rel, Int32 Line0, string Kind)?> LocateAsync(
+        TargetConfig config, ClangdSession session, Func<string, bool> filter, Func<string, string[]> readLines,
+        string name, CancellationToken ct)
     {
         var parts = name.Split("::");
         var shortName = parts[^1];
@@ -131,7 +136,7 @@ internal static partial class TypePass
         }
         foreach (var s in symbols.OfType<JsonObject>())
         {
-            var kind = s["kind"]?.GetValue<int>();
+            var kind = s["kind"]?.GetValue<Int32>();
             if (s["name"]?.GetValue<string>() != shortName || kind is not (KindClass or KindStruct))
             {
                 continue;
@@ -148,7 +153,7 @@ internal static partial class TypePass
             {
                 continue;
             }
-            var line0 = loc["range"]!["start"]!["line"]!.GetValue<int>();
+            var line0 = loc["range"]!["start"]!["line"]!.GetValue<Int32>();
             if (!IsDefinition(readLines(path), line0))
             {
                 continue;
@@ -159,7 +164,7 @@ internal static partial class TypePass
     }
 
     // 전방 선언(class X;)이 아니라 본문이 있는 선언인지: '{' 가 ';' 보다 먼저 나온다
-    private static bool IsDefinition(string[] lines, int line0)
+    private static bool IsDefinition(string[] lines, Int32 line0)
     {
         for (var l = line0; l < lines.Length && l < line0 + 40; l++)
         {
@@ -178,25 +183,27 @@ internal static partial class TypePass
         return false;
     }
 
-    internal static IEnumerable<string> Bases(string[] lines, int line0, string shortName)
+    internal static IEnumerable<string> Bases(string[] lines, Int32 line0, string shortName)
     {
         var text = string.Join('\n', lines.Skip(line0).Take(20));
-        var m = Regex.Match(text, $@"\b(?:class|struct)\s+(?:\w+\s+)*?{Regex.Escape(shortName)}(?:\s+final)?\s*:(?!:)\s*(?<bases>[^{{;]+)\{{");
+        var m = Regex.Match(text, $@"\b(?:class|struct)\s+(?:\w+\s+)*?{Regex.Escape(shortName)}" +
+            $@"(?:\s+final)?\s*:(?!:)\s*(?<bases>[^{{;]+)\{{");
         return m.Success ? LinkPass.BaseNames(m.Groups["bases"].Value).Distinct() : [];
     }
 
-    private static JsonObject? FindSymbol(JsonArray symbols, string name, int line0)
+    private static JsonObject? FindSymbol(JsonArray symbols, string name, Int32 line0)
     {
         foreach (var s in symbols.OfType<JsonObject>())
         {
-            var start = s["range"]?["start"]?["line"]?.GetValue<int>() ?? -1;
-            var end = s["range"]?["end"]?["line"]?.GetValue<int>() ?? -1;
-            if (s["name"]?.GetValue<string>() == name && s["kind"]?.GetValue<int>() is KindClass or KindStruct &&
+            var start = s["range"]?["start"]?["line"]?.GetValue<Int32>() ?? -1;
+            var end = s["range"]?["end"]?["line"]?.GetValue<Int32>() ?? -1;
+            if (s["name"]?.GetValue<string>() == name && s["kind"]?.GetValue<Int32>() is KindClass or KindStruct &&
                 start <= line0 && line0 <= end)
             {
                 return s;
             }
-            if (s["children"] is JsonArray children && start <= line0 && line0 <= end && FindSymbol(children, name, line0) is { } inner)
+            if (s["children"] is JsonArray children && start <= line0 && line0 <= end &&
+                FindSymbol(children, name, line0) is { } inner)
             {
                 return inner;
             }

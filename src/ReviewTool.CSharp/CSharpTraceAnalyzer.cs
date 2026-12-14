@@ -28,7 +28,8 @@ public sealed class CSharpTraceAnalyzer : ITraceAnalyzer
     }
 
     internal static bool IsSource(string path) =>
-        path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) && !path.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase);
+        path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) &&
+        !path.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsProjectFile(string path)
     {
@@ -69,7 +70,9 @@ public sealed class CSharpTraceAnalyzer : ITraceAnalyzer
         }
 
         progress?.Report(new AnalysisProgress("index", "Roslyn 으로 해석 중(.csproj 마다 컴파일)"));
-        var csprojs = SourceFiles.Enumerate(config.Root, f => f.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase), config.Exclude).ToList();
+        var csprojs =
+            SourceFiles.Enumerate(config.Root, f => f.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase),
+                                  config.Exclude).ToList();
         var projects = ProjectSet.Build(config.Root, files, csprojs, ct);
         var unresolvedNames = projects.UnresolvedNames(ct);
         graph.Diagnostics.AddRange(projects.Notes);
@@ -108,7 +111,12 @@ public sealed class CSharpTraceAnalyzer : ITraceAnalyzer
                 NodeId = root,
                 Label = MakeLabel(candidate, node),
                 Group = MakeGroup(candidate.RelativeFile, candidate.ClassName ?? ClassOf(node), projectDirs),
-                RegisteredAt = new SourceRef { File = candidate.RelativeFile, Line = candidate.Line, Column = candidate.Column },
+                RegisteredAt = new SourceRef
+                {
+                    File = candidate.RelativeFile,
+                    Line = candidate.Line,
+                    Column = candidate.Column
+                },
                 Detector = candidate.Rule.Name,
                 Kind = EntryKind.Of(candidate.Rule),
             });
@@ -142,14 +150,17 @@ public sealed class CSharpTraceAnalyzer : ITraceAnalyzer
         // 메시지(패킷·메시지 이름)·표시(tags): 언어와 무관한 소스 텍스트 처리
         progress?.Report(new AnalysisProgress("link", "메시지 보내는 곳·받는 곳 찾는 중"));
         var lines = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
-        string[] ReadLines(string path) => lines.TryGetValue(path, out var l) ? l : lines[path] = File.Exists(path) ? File.ReadAllLines(path) : [];
+        string[] ReadLines(string path) =>
+            lines.TryGetValue(path, out var l) ? l : lines[path] = File.Exists(path) ? File.ReadAllLines(path) : [];
         var messages = MessagePass.Run(config, graph, ReadLines);
-        graph.Diagnostics.Add($"메시지(추정): 보내는 곳 {messages.Sends}개, 받는 곳 {messages.Receives}개, 같은 프로세스 안 메시지 연결 {messages.Linked}개 (설정 channels 의 정규식 기준)");
+        graph.Diagnostics.Add($"메시지(추정): 보내는 곳 {messages.Sends}개, 받는 곳 {messages.Receives}개," +
+            $" 같은 프로세스 안 메시지 연결 {messages.Linked}개 (설정 channels 의 정규식 기준)");
         graph.Types = walker.CollectTypes();
 
         if (unresolvedNames > 0)
         {
-            graph.Diagnostics.Add($"이름을 풀지 못한 곳 {unresolvedNames}개: NuGet 패키지·생성 코드처럼 .cs 밖의 형식은 보지 않습니다(그 호출은 빠지거나 외부로 보임).");
+            graph.Diagnostics.Add($"이름을 풀지 못한 곳 {unresolvedNames}개: NuGet 패키지·생성 코드처럼 .cs 밖의 형식은 보지 않습니다" +
+                "(그 호출은 빠지거나 외부로 보임).");
         }
         if (walker.UnresolvedCalls > 0)
         {
@@ -161,13 +172,16 @@ public sealed class CSharpTraceAnalyzer : ITraceAnalyzer
         }
         graph.EntryPoints = graph.EntryPoints.OrderBy(e => e.Group).ThenBy(e => e.Label).ToList();
         graph.DurationMs = stopwatch.ElapsedMilliseconds;
-        progress?.Report(new AnalysisProgress("done", $"노드 {graph.Nodes.Count}개, 호출 {graph.Edges.Count}개, {graph.DurationMs / 1000.0:F1}초"));
+        progress?.Report(
+            new AnalysisProgress(
+                "done", $"노드 {graph.Nodes.Count}개, 호출 {graph.Edges.Count}개, {graph.DurationMs / 1000.0:F1}초"));
         return graph;
     }
 
     internal const string StartRule = "시작 함수";
 
-    public sealed record EntryCandidate(EntryPointRule Rule, string File, string RelativeFile, int Line, int Column, int Index,
+    public sealed record EntryCandidate(EntryPointRule Rule, string File, string RelativeFile, Int32 Line, Int32 Column,
+                                        Int32 Index,
                                           string Method, string? ClassName, string? Label);
 
     internal static List<EntryCandidate> FindEntryPoints(TargetConfig config, IEnumerable<string> files)
@@ -207,7 +221,8 @@ public sealed class CSharpTraceAnalyzer : ITraceAnalyzer
                     var col = method.Index - (text.LastIndexOf('\n', Math.Max(0, method.Index - 1)) + 1);
                     perRule[r].Add(new EntryCandidate(rule, file, rel, line, col, method.Index, method.Value,
                         m.Groups["class"].Success ? m.Groups["class"].Value : null,
-                        m.Groups["label"].Success ? m.Groups["label"].Value : m.Groups["key"].Success ? m.Groups["key"].Value : null));
+                        m.Groups["label"].Success ? m.Groups["label"].Value
+                            : m.Groups["key"].Success ? m.Groups["key"].Value : null));
                 }
             }
         }
@@ -215,7 +230,7 @@ public sealed class CSharpTraceAnalyzer : ITraceAnalyzer
     }
 
     // 같은 줄에서 앞의 따옴표 수가 홀수면 문자열 안(설명 문자열 속 예시 코드를 진입점으로 잡지 않게). 근사치.
-    private static bool InString(string text, int index)
+    private static bool InString(string text, Int32 index)
     {
         var lineStart = text.LastIndexOf('\n', Math.Max(0, index - 1)) + 1;
         var quotes = 0;
@@ -229,11 +244,12 @@ public sealed class CSharpTraceAnalyzer : ITraceAnalyzer
         return quotes % 2 == 1;
     }
 
-    private static bool InComment(string text, int index)
+    private static bool InComment(string text, Int32 index)
     {
         var lineStart = text.LastIndexOf('\n', Math.Max(0, index - 1)) + 1;
         var before = text[lineStart..index].TrimStart();
-        return before.Contains("//", StringComparison.Ordinal) || before.StartsWith('*') || before.StartsWith("/*", StringComparison.Ordinal);
+        return before.Contains("//", StringComparison.Ordinal) || before.StartsWith('*') ||
+            before.StartsWith("/*", StringComparison.Ordinal);
     }
 
     // 패킷 핸들러는 인자 타입이 패킷이라(HandleLogin(Session s, C2SLogin packet)) 그 이름을 표시 이름으로 쓴다

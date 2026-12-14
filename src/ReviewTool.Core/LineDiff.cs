@@ -9,19 +9,20 @@ public static partial class LineDiff
     public enum Op { Same, Added, Removed }
 
     // Before/After: 그 줄의 파일 줄 번호(없는 쪽은 null)
-    public sealed record Line(Op Op, string Text, int? Before, int? After);
+    public sealed record Line(Op Op, string Text, Int32? Before, Int32? After);
 
     // 줄이 너무 많으면(분석 결과의 코드는 보통 200줄에서 잘려 있다) 표가 커지지 않게 앞에서 자른다
-    public const int MaxLines = 600;
+    public const Int32 MaxLines = 600;
 
-    public static List<Line> Compare(IReadOnlyList<string> before, int beforeStart, IReadOnlyList<string> after, int afterStart)
+    public static List<Line> Compare(IReadOnlyList<string> before, Int32 beforeStart, IReadOnlyList<string> after,
+                                     Int32 afterStart)
     {
         var a = before.Take(MaxLines).ToList();
         var b = after.Take(MaxLines).ToList();
         var ka = a.Select(Key).ToArray();
         var kb = b.Select(Key).ToArray();
         // lcs[i, j] = a[i..], b[j..] 의 최장 공통 부분열 길이
-        var lcs = new int[ka.Length + 1, kb.Length + 1];
+        var lcs = new Int32[ka.Length + 1, kb.Length + 1];
         for (var i = ka.Length - 1; i >= 0; i--)
         {
             for (var j = kb.Length - 1; j >= 0; j--)
@@ -30,7 +31,7 @@ public static partial class LineDiff
             }
         }
         var result = new List<Line>(Math.Max(a.Count, b.Count));
-        int x = 0, y = 0;
+        Int32 x = 0, y = 0;
         while (x < ka.Length || y < kb.Length)
         {
             if (x < ka.Length && y < kb.Length && ka[x] == kb[y])
@@ -63,7 +64,7 @@ public static partial class LineDiff
         return result;
     }
 
-    public static (int Added, int Removed) Count(IEnumerable<Line> lines)
+    public static (Int32 Added, Int32 Removed) Count(IEnumerable<Line> lines)
     {
         var list = lines.ToList();
         return (list.Count(l => l.Op == Op.Added), list.Count(l => l.Op == Op.Removed));

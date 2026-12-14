@@ -9,12 +9,18 @@ public class CheckTests
     {
         public TraceGraph Graph { get; } = new();
 
-        public G Node(string id, string name, string file, int start, string code, NodeKind kind = NodeKind.Method)
+        public G Node(string id, string name, string file, Int32 start, string code, NodeKind kind = NodeKind.Method)
         {
             var lines = code.Split('\n');
             Graph.Nodes[id] = new TraceNode
             {
-                Id = id, Name = name, File = file, StartLine = start, EndLine = start + lines.Length - 1, Kind = kind, Code = code,
+                Id = id,
+                Name = name,
+                File = file,
+                StartLine = start,
+                EndLine = start + lines.Length - 1,
+                Kind = kind,
+                Code = code,
             };
             return this;
         }
@@ -25,29 +31,38 @@ public class CheckTests
             return this;
         }
 
-        public G Call(string from, string to, int line, string resolution = "Static")
+        public G Call(string from, string to, Int32 line, string resolution = "Static")
         {
             Graph.Edges.Add(new TraceEdge
             {
-                From = from, To = to, Resolution = resolution,
-                CallSites = [new SourceRef { File = Graph.Nodes[from].File, Line = line, Column = ColumnOf(from, to, line) }],
+                From = from,
+                To = to,
+                Resolution = resolution,
+                CallSites = [new SourceRef
+                {
+                    File = Graph.Nodes[from].File,
+                    Line = line,
+                    Column = ColumnOf(from, to, line)
+                }],
             });
             return this;
         }
 
         // 한 선에 호출 위치 여러 개(같은 함수를 여러 번 부름). (줄, 열)
-        public G Sites(string from, string to, params (int Line, int Column)[] sites)
+        public G Sites(string from, string to, params (Int32 Line, Int32 Column)[] sites)
         {
             Graph.Edges.Add(new TraceEdge
             {
-                From = from, To = to,
-                CallSites = [.. sites.Select(s => new SourceRef { File = Graph.Nodes[from].File, Line = s.Line, Column = s.Column })],
+                From = from,
+                To = to,
+                CallSites = [.. sites.Select(
+                    s => new SourceRef { File = Graph.Nodes[from].File, Line = s.Line, Column = s.Column })],
             });
             return this;
         }
 
         // 실제 색인처럼 호출 위치 열 =그 줄에서 부르는 함수 이름이 시작하는 곳(0부터). 못 찾으면 첫 글자.
-        private int ColumnOf(string from, string to, int line)
+        private Int32 ColumnOf(string from, string to, Int32 line)
         {
             var node = Graph.Nodes[from];
             var lines = node.Code.Split('\n');
@@ -69,9 +84,21 @@ public class CheckTests
     private static CheckRule Rule(string kind) => CheckRule.Defaults().First(r => r.Kind == kind) is var r
         ? new CheckRule
         {
-            Name = r.Name, Kind = r.Kind, Enabled = true, ScopeOpen = r.ScopeOpen, ScopeClose = r.ScopeClose, Forbid = r.Forbid,
-            ForbidTags = [.. r.ForbidTags], Subject = r.Subject, Within = r.Within, WithinEdges = [.. r.WithinEdges],
-            First = r.First, Then = r.Then, Unless = r.Unless, From = [.. r.From], To = [.. r.To],
+            Name = r.Name,
+            Kind = r.Kind,
+            Enabled = true,
+            ScopeOpen = r.ScopeOpen,
+            ScopeClose = r.ScopeClose,
+            Forbid = r.Forbid,
+            ForbidTags = [.. r.ForbidTags],
+            Subject = r.Subject,
+            Within = r.Within,
+            WithinEdges = [.. r.WithinEdges],
+            First = r.First,
+            Then = r.Then,
+            Unless = r.Unless,
+            From = [.. r.From],
+            To = [.. r.To],
         }
         : throw new InvalidOperationException();
 
@@ -129,7 +156,8 @@ public class CheckTests
 
         Assert.Equal(Certainty.Medium, f.Certainty);
         Assert.Contains("1단계 아래", f.Evidence.Single().Note);
-        Assert.Equal(["F", "M", "Q"], f.Path);   // 진입점이 없으면 그 함수부터
+        // 진입점이 없으면 그 함수부터
+        Assert.Equal(["F", "M", "Q"], f.Path);
     }
 
     [Fact]
@@ -209,7 +237,8 @@ public class CheckTests
     {
         var g = new G()
             .Node("A", "Shop::OnBuy", "S/Shop.cpp", 1, "void OnBuy()\n{\n    Wallet::Spend();\n    Grant();\n}")
-            .Node("B", "Shop::OnBuySafe", "S/Shop.cpp", 10, "void OnBuySafe()\n{\n    Wallet::Spend();\n    Grant();\n    if (!ok) Wallet::Refund();\n}")
+            .Node("B", "Shop::OnBuySafe", "S/Shop.cpp", 10,
+                  "void OnBuySafe()\n{\n    Wallet::Spend();\n    Grant();\n    if (!ok) Wallet::Refund();\n}")
             .Node("C", "Shop::OnGift", "S/Shop.cpp", 20, "void OnGift()\n{\n    Grant();\n    Wallet::Spend();\n}")
             .Node("S", "Wallet::Spend", "S/Wallet.cpp", 30, "void Spend() {}")
             .Node("R", "Wallet::Refund", "S/Wallet.cpp", 40, "void Refund() {}")
@@ -233,7 +262,8 @@ public class CheckTests
     public void 의존_금지는_호출과_include_둘_다_본다()
     {
         var g = new G()
-            .Node("A", "Common::Util::Do", "Server/Common/Util.cpp", 1, "void Do()\n{\n    Quest::Give();\n    Common::Log();\n}")
+            .Node("A", "Common::Util::Do", "Server/Common/Util.cpp", 1,
+                  "void Do()\n{\n    Quest::Give();\n    Common::Log();\n}")
             .Node("Q", "Quest::Give", "Server/Content/Quest.cpp", 10, "void Give() {}")
             .Node("L", "Common::Log", "Server/Common/Log.cpp", 20, "void Log() {}")
             .Call("A", "Q", 3).Call("A", "L", 4);
@@ -245,7 +275,8 @@ public class CheckTests
         ];
         string[]? Read(string file) => file switch
         {
-            "Server/Common/Util.cpp" => ["#include \"pch.h\"", "#include \"../Content/Quest.h\"", "#include \"Log.h\"", "#include <vector>"],
+            "Server/Common/Util.cpp" =>
+                ["#include \"pch.h\"", "#include \"../Content/Quest.h\"", "#include \"Log.h\"", "#include <vector>"],
             "Server/Common/Log.cpp" => ["#include \"Content/Quest.h\""],
             _ => null,
         };
@@ -256,7 +287,8 @@ public class CheckTests
         Assert.Equal(Certainty.High, call.Certainty);
         Assert.Equal([3], call.Evidence.Select(e => e.Site.Line));
         var includes = report.Findings.Where(f => f.NodeId == "").Select(f => (f.Site.File, f.Site.Line)).ToList();
-        Assert.Equal([("Server/Common/Log.cpp", 1), ("Server/Common/Util.cpp", 2)], includes);   // pch.h 는 가까운 Common 쪽
+        // pch.h 는 가까운 Common 쪽
+        Assert.Equal([("Server/Common/Log.cpp", 1), ("Server/Common/Util.cpp", 2)], includes);
     }
 
     [Fact]
@@ -303,7 +335,8 @@ public class CheckTests
     public void 주석과_문자열_안은_비우고_위치는_그대로다()
     {
         var clean = CodeText.Clean(["a(\"lock()\"); // b.lock()", "/* x.lock() */ c.lock(); '}'", "/* a", "b */ d"]);
-        Assert.Equal(["a(\"      \");" + new string(' ', 12), new string(' ', 14) + " c.lock(); ' '", "    ", "     d"], clean);
+        Assert.Equal(["a(\"      \");" + new string(' ', 12), new string(' ', 14) + " c.lock(); ' '", "    ", "     d"],
+                     clean);
     }
 
     [Fact]
@@ -313,7 +346,9 @@ public class CheckTests
         var g = new G()
             .Node("F", "Net::Hub::Once", "Core/Hub.cpp", 1, "void Once()\n{\n" + line + "\n}")
             .Node("S", "Net::Session::Send", "Core/Session.cpp", 40, "void Send() {}")
-            .Sites("F", "S", (3, line.IndexOf("Send(a)", StringComparison.Ordinal)), (3, line.IndexOf("Send(b)", StringComparison.Ordinal)), (3, line.IndexOf("Send(c)", StringComparison.Ordinal)));
+            .Sites("F", "S", (3, line.IndexOf("Send(a)", StringComparison.Ordinal)),
+                   (3, line.IndexOf("Send(b)", StringComparison.Ordinal)),
+                   (3, line.IndexOf("Send(c)", StringComparison.Ordinal)));
 
         var f = Assert.Single(g.Run(Rule(Checks.ForbidInScope)).Findings);
 
@@ -324,7 +359,8 @@ public class CheckTests
     public void 같은_함수를_두_번_불러도_두_번째_호출이_순서에_남는다()
     {
         var g = new G()
-            .Node("A", "Shop::OnBuy", "S/Shop.cpp", 1, "void OnBuy()\n{\n    Grant();\n    Wallet::Spend();\n    Grant();\n}")
+            .Node("A", "Shop::OnBuy", "S/Shop.cpp", 1,
+                  "void OnBuy()\n{\n    Grant();\n    Wallet::Spend();\n    Grant();\n}")
             .Node("S", "Wallet::Spend", "S/Wallet.cpp", 30, "void Spend() {}")
             .Node("G2", "Shop::Grant", "S/Shop.cpp", 50, "void Grant() {}")
             .Sites("A", "G2", (3, 4), (5, 4)).Call("A", "S", 4)
@@ -340,7 +376,8 @@ public class CheckTests
     public void 블록_주석_안의_include_는_의존이_아니다()
     {
         var g = new G().Node("A", "Common::Do", "Server/Common/A.cpp", 1, "void Do() {}");
-        g.Graph.Inputs = [new InputFile { File = "Server/Common/A.cpp" }, new InputFile { File = "Server/Content/Quest.h" }];
+        g.Graph.Inputs =
+            [new InputFile { File = "Server/Common/A.cpp" }, new InputFile { File = "Server/Content/Quest.h" }];
         string[]? Read(string file) => file == "Server/Common/A.cpp"
             ? ["/*", "#include \"../Content/Quest.h\"", "*/", "#include \"../Content/Quest.h\""]
             : null;
@@ -357,7 +394,8 @@ public class CheckTests
             .Node("E1", "H::OnA", "a.cpp", 1, "void OnA()\n{\n    Hub::Flush();\n}")
             .Node("E2", "H::OnB", "a.cpp", 10, "void OnB()\n{\n    Mid();\n}")
             .Node("M", "H::Mid", "a.cpp", 20, "void Mid()\n{\n    Hub::Flush();\n}")
-            .Node("F", "Hub::Flush", "hub.cpp", 1, "void Flush()\n{\n    std::lock_guard l(m);\n    Session::Send();\n}")
+            .Node("F", "Hub::Flush", "hub.cpp", 1,
+                  "void Flush()\n{\n    std::lock_guard l(m);\n    Session::Send();\n}")
             .Node("S", "Session::Send", "s.cpp", 1, "void Send() {}")
             .Call("E1", "F", 3).Call("E2", "M", 12).Call("M", "F", 22).Call("F", "S", 4)
             .Entry("E1", "C2SA").Entry("E2", "C2SB");
@@ -366,7 +404,8 @@ public class CheckTests
 
         var f = Assert.Single(report.Findings);
         Assert.Equal(["E1", "E2"], f.Entries.Order());
-        Assert.Equal(["E1", "F", "S"], f.Path);                       // 대표 경로는 가까운 진입점
+        // 대표 경로는 가까운 진입점
+        Assert.Equal(["E1", "F", "S"], f.Path);
         Assert.Equal(["E2", "M", "F"], Checks.PathFrom(g.Graph, new TraceIndex(g.Graph), "E2", "F"));
     }
 
@@ -377,7 +416,7 @@ public class CheckTests
     // C++: RAII 는 둘러싼 블록 끝까지, m.lock(); 은 unlock 까지(다음 줄의 if 블록에 속지 않는다)
     [InlineData("    std::scoped_lock l{m};\n    Send();\n    if (x) { Send(); }", new[] { 4, 5 })]
     [InlineData("    m.lock();\n    if (x) { Send(); }\n    Send();\n    m.unlock();\n    Send();", new[] { 4, 5 })]
-    public void 잠금_범위는_모양에_따라_다르다(string body, int[] inside)
+    public void 잠금_범위는_모양에_따라_다르다(string body, Int32[] inside)
     {
         var code = "void F()\n{\n" + body + "\n}";
         var g = new G()
@@ -386,7 +425,8 @@ public class CheckTests
         var lines = code.Split('\n');
         for (var i = 0; i < lines.Length; i++)
         {
-            for (var at = lines[i].IndexOf("Send(", StringComparison.Ordinal); at >= 0; at = lines[i].IndexOf("Send(", at + 1, StringComparison.Ordinal))
+            for (var at = lines[i].IndexOf("Send(", StringComparison.Ordinal); at >= 0;
+                 at = lines[i].IndexOf("Send(", at + 1, StringComparison.Ordinal))
             {
                 g.Sites("F", "S", (i + 1, at));
             }

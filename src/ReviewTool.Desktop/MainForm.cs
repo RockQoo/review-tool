@@ -17,7 +17,8 @@ internal sealed class MainForm : Form
     public MainForm(string address)
     {
         address_ = address;
-        Text = "review-tool (여는 중)";   // 화면이 열리면 페이지 제목으로 바뀐다
+        // 화면이 열리면 페이지 제목으로 바뀐다
+        Text = "review-tool (여는 중)";
         Size = new Size(1600, 1000);
         StartPosition = FormStartPosition.CenterScreen;
         Controls.Add(view_);
@@ -29,11 +30,14 @@ internal sealed class MainForm : Form
         try
         {
             // 브라우저 데이터(쿠키·localStorage)는 exe 옆이 아니라 사용자 폴더에(읽기 전용 위치에서도 실행되게)
-            var userData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "review-tool", "WebView2");
+            var userData =
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "review-tool",
+                             "WebView2");
             var env = await CoreWebView2Environment.CreateAsync(null, userData);
             await view_.EnsureCoreWebView2Async(env);
         }
-        catch (Exception ex) when (ex is WebView2RuntimeNotFoundException or InvalidOperationException or System.Runtime.InteropServices.COMException)
+        catch (Exception ex) when (ex is WebView2RuntimeNotFoundException or InvalidOperationException or
+                                   System.Runtime.InteropServices.COMException)
         {
             // WebView2 런타임이 없으면(Windows 10 일부) 기본 브라우저로 연다
             MessageBox.Show("WebView2 런타임을 찾지 못해 기본 브라우저로 엽니다.\n" + ex.Message, "review-tool");
@@ -59,7 +63,8 @@ internal sealed class MainForm : Form
 
     private static void OpenOutside(string uri)
     {
-        if (Uri.TryCreate(uri, UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttp || u.Scheme == Uri.UriSchemeHttps))
+        if (Uri.TryCreate(uri, UriKind.Absolute, out var u) &&
+            (u.Scheme == Uri.UriSchemeHttp || u.Scheme == Uri.UriSchemeHttps))
         {
             Process.Start(new ProcessStartInfo(u.AbsoluteUri) { UseShellExecute = true });
         }

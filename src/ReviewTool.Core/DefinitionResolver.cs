@@ -6,7 +6,8 @@ namespace ReviewTool.Core;
 public interface IDefinitionResolver : ISourceSpanFinder, IAsyncDisposable
 {
     // relativeFile: 대상 루트 기준 상대 경로('/'), line: 1부터, column: 0부터(UTF-16 글자 단위, LSP 기본과 같다)
-    Task<DefinitionResult> ResolveAsync(string relativeFile, int line, int column, CancellationToken cancellationToken);
+    Task<DefinitionResult> ResolveAsync(string relativeFile, Int32 line, Int32 column,
+                                        CancellationToken cancellationToken);
 
     // 언어 서버·컴파일이 준비됐는지. false 면 첫 요청이 시작부터 하므로 오래 걸린다(화면이 그렇게 알린다).
     bool Ready { get; }
@@ -17,17 +18,20 @@ public interface IDefinitionResolver : ISourceSpanFinder, IAsyncDisposable
 public interface ISourceSpanFinder
 {
     // nameLine: 1부터, nameColumn: 0부터. 이름이 아니거나 범위를 못 찾으면 null.
-    SourceSpan? SpanAt(IReadOnlyList<string> lines, int nameLine, int nameColumn);
+    SourceSpan? SpanAt(IReadOnlyList<string> lines, Int32 nameLine, Int32 nameColumn);
 }
 
 // 1부터 세는 줄. HasBody: 본문 중괄호(또는 식 본문)가 있음. 선언만 있는 함수·필드는 false.
-public sealed record SourceSpan(int StartLine, int EndLine, bool HasBody);
+public sealed record SourceSpan(Int32 StartLine, Int32 EndLine, bool HasBody);
 
 public enum DefinitionStatus
 {
-    Found,      // Targets 가 하나 이상
-    NotFound,   // 정의가 없다(매크로·템플릿 인자·키워드 등). Reason 에 이유
-    Failed,     // 언어 서버 실패·시간 초과·분석 중. Reason 에 이유
+    // Targets 가 하나 이상
+    Found,
+    // 정의가 없다(매크로·템플릿 인자·키워드 등). Reason 에 이유
+    NotFound,
+    // 언어 서버 실패·시간 초과·분석 중. Reason 에 이유
+    Failed,
 }
 
 public enum DefinitionKind
@@ -43,20 +47,28 @@ public enum DefinitionKind
 
 public sealed class DefinitionTarget
 {
-    public string Name { get; set; } = "";          // 한정 이름(World::Move). 이름을 못 풀면 짧은 이름
+    // 한정 이름(World::Move). 이름을 못 풀면 짧은 이름
+    public string Name { get; set; } = "";
     public DefinitionKind Kind { get; set; }
-    public bool External { get; set; }              // 분석 범위 밖(표준 라이브러리·SDK 헤더·메타데이터)
-    public string File { get; set; } = "";          // 범위 안: 루트 기준 상대 경로, 밖: 절대 경로(또는 어셈블리 이름)
-    public int NameLine { get; set; }               // 이름 위치(1부터). 모르면 0
-    public int NameColumn { get; set; }             // 0부터
-    public int StartLine { get; set; }              // 보여 줄 범위(본문 또는 선언). 1부터
-    public int EndLine { get; set; }
+    // 분석 범위 밖(표준 라이브러리·SDK 헤더·메타데이터)
+    public bool External { get; set; }
+    // 범위 안: 루트 기준 상대 경로, 밖: 절대 경로(또는 어셈블리 이름)
+    public string File { get; set; } = "";
+    // 이름 위치(1부터). 모르면 0
+    public Int32 NameLine { get; set; }
+    // 0부터
+    public Int32 NameColumn { get; set; }
+    // 보여 줄 범위(본문 또는 선언). 1부터
+    public Int32 StartLine { get; set; }
+    public Int32 EndLine { get; set; }
     public bool HasBody { get; set; }
-    public string Signature { get; set; } = "";     // CodeFingerprint.Signature(분석기와 같은 방식이라 검토 기록 열쇠와 맞는다)
+    // CodeFingerprint.Signature(분석기와 같은 방식이라 검토 기록 열쇠와 맞는다)
+    public string Signature { get; set; } = "";
     public string BodyHash { get; set; } = "";
     // 어떻게 찾았나: "정의", "구현", "후보", 그리고 분석 결과의 추정 연결("등록 연결(추정)" 등). 후보 목록에 보인다.
     public string Via { get; set; } = "";
-    public bool Guess { get; set; }                 // 소스 텍스트로 추정한 연결(확실하지 않음)
+    // 소스 텍스트로 추정한 연결(확실하지 않음)
+    public bool Guess { get; set; }
 
     public string ShortName => TrailText.LastSegment(Name);
 
@@ -64,7 +76,8 @@ public sealed class DefinitionTarget
     public string Key => External ? $"ext:{Name}|{File}" : $"{File}:{StartLine}|{Name}";
 }
 
-public sealed record DefinitionResult(DefinitionStatus Status, IReadOnlyList<DefinitionTarget> Targets, string Reason = "")
+public sealed record DefinitionResult(DefinitionStatus Status, IReadOnlyList<DefinitionTarget> Targets,
+                                      string Reason = "")
 {
     public static DefinitionResult Found(IReadOnlyList<DefinitionTarget> targets) =>
         targets.Count == 0 ? NotFound("정의를 찾지 못함") : new(DefinitionStatus.Found, targets);
@@ -80,7 +93,9 @@ public static class TrailSource
     // nameLine 의 이름 위치에서 범위를 찾아 target 을 채운다. 범위를 못 찾으면 그 줄 하나.
     public static void Fill(DefinitionTarget target, IReadOnlyList<string> lines, ISourceSpanFinder finder)
     {
-        var span = target.NameLine >= 1 && target.NameLine <= lines.Count ? finder.SpanAt(lines, target.NameLine, target.NameColumn) : null;
+        var span = target.NameLine >= 1 && target.NameLine <= lines.Count
+            ? finder.SpanAt(lines, target.NameLine, target.NameColumn)
+            : null;
         span ??= new SourceSpan(Math.Max(1, target.NameLine), Math.Max(1, target.NameLine), false);
         target.StartLine = span.StartLine;
         target.EndLine = Math.Min(span.EndLine, Math.Max(span.StartLine, lines.Count));
@@ -90,7 +105,7 @@ public static class TrailSource
         target.BodyHash = CodeFingerprint.Body(full);
     }
 
-    public static string Text(IReadOnlyList<string> lines, int startLine, int endLine)
+    public static string Text(IReadOnlyList<string> lines, Int32 startLine, Int32 endLine)
     {
         var start = Math.Max(1, startLine);
         var end = Math.Min(endLine, lines.Count);
@@ -115,7 +130,9 @@ public static class TrailSource
             EndLine = node.EndLine,
             HasBody = node.Stop != StopReason.NoDefinition && node.Kind != NodeKind.External,
             Signature = node.Signature,
-            BodyHash = node.BodyHash.Length > 0 || node.Kind == NodeKind.External ? node.BodyHash : CodeFingerprint.Body(node.Code),
+            BodyHash = node.BodyHash.Length > 0 || node.Kind == NodeKind.External
+                ? node.BodyHash
+                : CodeFingerprint.Body(node.Code),
             Via = "분석 결과",
         };
         var code = node.Code.Split('\n');

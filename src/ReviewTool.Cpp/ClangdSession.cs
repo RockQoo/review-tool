@@ -51,7 +51,8 @@ public sealed class ClangdSession : IAsyncDisposable
                ?? throw new FileNotFoundException("clangd 를 찾지 못함. LLVM 을 설치하거나 설정의 cpp.clangd 에 경로를 적으세요.");
     }
 
-    public static async Task<ClangdSession> StartAsync(string clangdPath, string rootDirectory, string compileDbDirectory,
+    public static async Task<ClangdSession> StartAsync(string clangdPath, string rootDirectory,
+                                                       string compileDbDirectory,
                                                        CancellationToken cancellationToken)
     {
         var args = new[]
@@ -97,9 +98,10 @@ public sealed class ClangdSession : IAsyncDisposable
 
     // 연 파일마다 clangd 가 알린 오류(심각도 1) 수와 앞의 몇 줄. 트레일이 "정의를 찾지 못함"의 이유로 보인다
     // (헤더를 혼자 해석하면 그 헤더가 직접 include 하지 않은 형식 때문에 이름이 안 풀릴 수 있다).
-    private readonly Dictionary<string, (int Count, List<string> First)> errors_ = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (Int32 Count, List<string> First)> errors_ =
+        new(StringComparer.OrdinalIgnoreCase);
 
-    public (int Count, IReadOnlyList<string> First) ErrorsOf(string path)
+    public (Int32 Count, IReadOnlyList<string> First) ErrorsOf(string path)
     {
         lock (errors_)
         {
@@ -115,8 +117,9 @@ public sealed class ClangdSession : IAsyncDisposable
             return;
         }
         var errors = (parameters!["diagnostics"] as JsonArray ?? []).OfType<JsonObject>()
-            .Where(d => d["severity"]?.GetValue<int>() == 1)
-            .Select(d => $"{(d["range"]?["start"]?["line"]?.GetValue<int>() ?? -1) + 1}줄: {d["message"]?.GetValue<string>()}")
+            .Where(d => d["severity"]?.GetValue<Int32>() == 1)
+            .Select(d => $"{(d["range"]?["start"]?["line"]?.GetValue<Int32>() ?? -1) + 1}줄: " +
+                $"{d["message"]?.GetValue<string>()}")
             .ToList();
         lock (errors_)
         {
@@ -161,7 +164,8 @@ public sealed class ClangdSession : IAsyncDisposable
 
     // 백그라운드 색인이 끝날 때까지 기다린다. outgoingCalls 는 색인으로 답하므로 끝나기 전에는 빈 답이 온다.
     // 캐시가 이미 최신이면 시작 알림조차 없으므로, quietPeriod 동안 시작이 없으면 끝난 것으로 본다.
-    public async Task<bool> WaitForIndexAsync(TimeSpan quietPeriod, TimeSpan timeout, CancellationToken cancellationToken)
+    public async Task<bool> WaitForIndexAsync(TimeSpan quietPeriod, TimeSpan timeout,
+                                              CancellationToken cancellationToken)
     {
         var deadline = DateTime.UtcNow + timeout;
         var waitedQuiet = TimeSpan.Zero;
@@ -233,7 +237,8 @@ public sealed class ClangdSession : IAsyncDisposable
         }, cancellationToken);
     }
 
-    public async Task<JsonObject?> PrepareCallHierarchyAsync(string path, int line0, int character, CancellationToken cancellationToken)
+    public async Task<JsonObject?> PrepareCallHierarchyAsync(string path, Int32 line0, Int32 character,
+                                                             CancellationToken cancellationToken)
     {
         var result = await client_.RequestAsync("textDocument/prepareCallHierarchy", new JsonObject
         {
@@ -245,7 +250,7 @@ public sealed class ClangdSession : IAsyncDisposable
 
     // 그 위치의 이름(함수 호출, 연산자 포함)이 가리키는 정의 위치. 여러 개면 첫 번째. 연산자(<<)처럼 prepareCallHierarchy 가
     // 답하지 않는 자리도 정의로는 갈 수 있다(실측).
-    public async Task<(string Path, int Line0, int Col)?> DefinitionAsync(string path, int line0, int character,
+    public async Task<(string Path, Int32 Line0, Int32 Col)?> DefinitionAsync(string path, Int32 line0, Int32 character,
                                                                           CancellationToken cancellationToken)
     {
         var result = await client_.RequestAsync("textDocument/definition", new JsonObject
@@ -266,7 +271,7 @@ public sealed class ClangdSession : IAsyncDisposable
         {
             return null;
         }
-        return (PathUri.ToPath(uri), start["line"]!.GetValue<int>(), start["character"]!.GetValue<int>());
+        return (PathUri.ToPath(uri), start["line"]!.GetValue<Int32>(), start["character"]!.GetValue<Int32>());
     }
 
     public async Task<JsonArray> OutgoingCallsAsync(JsonObject item, CancellationToken cancellationToken)

@@ -2,15 +2,20 @@ namespace ReviewTool.Core;
 
 public enum TrailState
 {
-    Same,       // 붙일 때와 같은 본문, 같은 자리
-    Moved,      // 본문은 같은데 자리(줄)가 옮겨짐
-    Changed,    // 본문 지문이 다름("바뀜")
-    Missing,    // 지금 코드에서 찾지 못함(파일·이름·시그니처가 바뀌었을 수 있음)
-    External,   // 범위 밖 정의(따라가지 않음)
+    // 붙일 때와 같은 본문, 같은 자리
+    Same,
+    // 본문은 같은데 자리(줄)가 옮겨짐
+    Moved,
+    // 본문 지문이 다름("바뀜")
+    Changed,
+    // 지금 코드에서 찾지 못함(파일·이름·시그니처가 바뀌었을 수 있음)
+    Missing,
+    // 범위 밖 정의(따라가지 않음)
+    External,
 }
 
 // 그릴 때 지금 코드에서 다시 찾은 노드 본문
-public sealed record TrailBody(TrailState State, int StartLine, int EndLine, int NameLine, int NameColumn,
+public sealed record TrailBody(TrailState State, Int32 StartLine, Int32 EndLine, Int32 NameLine, Int32 NameColumn,
                                IReadOnlyList<string> Lines, string Signature, string BodyHash, string Reason = "")
 {
     public static TrailBody Of(TrailState state, string reason) => new(state, 0, 0, 0, 0, [], "", "", reason);
@@ -22,9 +27,11 @@ public sealed record TrailBody(TrailState State, int StartLine, int EndLine, int
 // 3) 못 찾으면 Missing. 본문 지문이 붙일 때와 다르면 Changed.
 public static class TrailLocator
 {
-    public const int MaxLines = 400;   // 화면에 그릴 최대 줄 수(넘으면 잘라서 보인다)
+    // 화면에 그릴 최대 줄 수(넘으면 잘라서 보인다)
+    public const Int32 MaxLines = 400;
 
-    public static TrailBody Locate(TrailNode node, string root, ISourceSpanFinder finder, Func<string, string[]> readLines)
+    public static TrailBody Locate(TrailNode node, string root, ISourceSpanFinder finder,
+                                   Func<string, string[]> readLines)
     {
         if (node.External)
         {
@@ -51,7 +58,7 @@ public static class TrailLocator
         }
 
         // 2) 같은 이름이 나오는 곳에서 시그니처가 같은 곳(옛 자리에서 가까운 순)
-        var candidates = new List<(int Line, int Col)>();
+        var candidates = new List<(Int32 Line, Int32 Col)>();
         for (var i = 0; i < lines.Length; i++)
         {
             foreach (var col in TrailText.Occurrences(lines[i], shortName))
@@ -71,7 +78,8 @@ public static class TrailLocator
                                   : $"{node.File} 에서 같은 시그니처를 찾지 못했습니다(시그니처가 바뀌었을 수 있음)");
     }
 
-    private static TrailBody? Try(TrailNode node, string[] lines, ISourceSpanFinder finder, int nameLine, int nameCol)
+    private static TrailBody? Try(TrailNode node, string[] lines, ISourceSpanFinder finder, Int32 nameLine,
+                                  Int32 nameCol)
     {
         var span = finder.SpanAt(lines, nameLine, nameCol);
         if (span is null || span.HasBody != node.HasBody)

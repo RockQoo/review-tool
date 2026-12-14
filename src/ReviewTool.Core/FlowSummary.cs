@@ -7,8 +7,8 @@ namespace ReviewTool.Core;
 public static class FlowSummary
 {
     // CalleeId 가 "" 이면 호출이 아니라 본문 규칙(tags[].code)에 걸린 줄이다(CallerId 본문의 Line).
-    public sealed record Item(IReadOnlyList<string> Tags, string CalleeId, string CallerId, int Line, string LineText,
-                              int Depth, IReadOnlyList<string> Path, string Resolution);
+    public sealed record Item(IReadOnlyList<string> Tags, string CalleeId, string CallerId, Int32 Line, string LineText,
+                              Int32 Depth, IReadOnlyList<string> Path, string Resolution);
 
     public sealed record Result(IReadOnlyList<Item> Items, bool Cut, IReadOnlyList<string> AllTags);
 
@@ -19,13 +19,14 @@ public static class FlowSummary
         "같은 함수는 처음 만난 곳에서 한 번만 펼칩니다. 함수 주소만 넘긴 곳(핸들러 등록)은 따라가지 않습니다.",
     ];
 
-    public static Result Build(TraceGraph graph, TraceIndex index, string rootId, int maxDepth = 10, int limit = 400)
+    public static Result Build(TraceGraph graph, TraceIndex index, string rootId, Int32 maxDepth = 10,
+                               Int32 limit = 400)
     {
         var items = new List<Item>();
         var expanded = new HashSet<string>();
         var cut = false;
 
-        void Walk(List<string> path, int depth)
+        void Walk(List<string> path, Int32 depth)
         {
             var id = path[^1];
             if (!expanded.Add(id))
@@ -37,13 +38,15 @@ public static class FlowSummary
             var callLines = edges.Where(e => graph.Nodes.TryGetValue(e.To, out var t) && t.Tags.Count > 0)
                 .SelectMany(e => e.CallSites.Select(s => s.Line)).ToHashSet();
             // 본문 규칙에 걸린 줄(호출로 잡히지 않은 SP 이름 등)은 그 줄 앞의 호출들 사이에 끼운다
-            var lineHits = new Queue<TaggedLine>(caller.TagLines.Where(t => !callLines.Contains(t.Line)).OrderBy(t => t.Line));
-            void LinesBefore(int line)
+            var lineHits =
+                new Queue<TaggedLine>(caller.TagLines.Where(t => !callLines.Contains(t.Line)).OrderBy(t => t.Line));
+            void LinesBefore(Int32 line)
             {
                 while (lineHits.Count > 0 && lineHits.Peek().Line < line && items.Count < limit)
                 {
                     var hit = lineHits.Dequeue();
-                    items.Add(new Item(hit.Tags, "", id, hit.Line, LineText(caller, hit.Line), depth, [.. path], "Static"));
+                    items.Add(
+                        new Item(hit.Tags, "", id, hit.Line, LineText(caller, hit.Line), depth, [.. path], "Static"));
                 }
             }
             foreach (var e in edges)
@@ -53,7 +56,7 @@ public static class FlowSummary
                     cut = true;
                     return;
                 }
-                LinesBefore(e.CallSites.Count > 0 ? e.CallSites.Min(s => s.Line) : int.MaxValue);
+                LinesBefore(e.CallSites.Count > 0 ? e.CallSites.Min(s => s.Line) : Int32.MaxValue);
                 // Register(this, &C::H) 처럼 주소만 넘긴 것은 실행이 아니다(시작 흐름이 핸들러 안으로 새지 않게)
                 if (!graph.Nodes.TryGetValue(e.To, out var callee) || TraceQueries.IsAddressOnly(graph, e))
                 {
@@ -62,14 +65,16 @@ public static class FlowSummary
                 if (callee.Tags.Count > 0)
                 {
                     var line = e.CallSites.Count > 0 ? e.CallSites.Min(s => s.Line) : caller.StartLine;
-                    items.Add(new Item(callee.Tags, e.To, id, line, LineText(caller, line), depth, [.. path, e.To], e.Resolution));
+                    items.Add(
+                        new Item(callee.Tags, e.To, id, line, LineText(caller, line), depth, [.. path, e.To],
+                                 e.Resolution));
                 }
                 if (depth < maxDepth && callee.Kind != NodeKind.External && !path.Contains(e.To))
                 {
                     Walk([.. path, e.To], depth + 1);
                 }
             }
-            LinesBefore(int.MaxValue);
+            LinesBefore(Int32.MaxValue);
             if (lineHits.Count > 0)
             {
                 cut = true;
@@ -84,7 +89,7 @@ public static class FlowSummary
         return new Result(items, cut, tags);
     }
 
-    private static string LineText(TraceNode node, int line)
+    private static string LineText(TraceNode node, Int32 line)
     {
         var lines = node.Code.Split('\n');
         var i = line - node.StartLine;

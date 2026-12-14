@@ -1,0 +1,4 @@
+{
+  "exclude": ["tests/ReviewTool.Tests/Fixtures/**", "src/ReviewTool.Web/wwwroot/lib/**"],
+  "csharp": { "targets": ["ReviewTool.slnx"], "formatCheck": true }
+}

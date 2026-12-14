@@ -24,7 +24,8 @@ public class MacroEntryTests
         const string line = "    Foo(\"Bar(1)\", 'x'); // Baz(2)";
         var code = CallTreeWalker.CodeOnly(line);
 
-        Assert.Equal(line.Length, code.Length); // 열 위치는 그대로
+        // 열 위치는 그대로
+        Assert.Equal(line.Length, code.Length);
         Assert.Contains("Foo(", code);
         Assert.DoesNotContain("Bar", code);
         Assert.DoesNotContain("Baz", code);
@@ -54,7 +55,8 @@ public class MacroEntryTests
         string[] lines = ["TEST(S, A) { Foo(); } void Helper() { Bar(); }", "int x = Baz();"];
         var body = CallTreeWalker.BodyLines(lines, 1, 2).ToList();
 
-        var (line, code) = Assert.Single(body); // 본문이 첫 줄에서 끝나 둘째 줄은 보지 않는다
+        // 본문이 첫 줄에서 끝나 둘째 줄은 보지 않는다
+        var (line, code) = Assert.Single(body);
         Assert.Equal(1, line);
         Assert.Contains("Foo(", code);
         Assert.DoesNotContain("Helper", code);
@@ -97,7 +99,8 @@ public class MacroEntryTests
             File.WriteAllText(Path.Combine(root, "Core", "a.cpp"), "int main()\n{\n    return 0;\n}\n");
             var vs = Directory.CreateDirectory(Path.Combine(root, "build", "vs")).FullName;
             File.WriteAllText(Path.Combine(vs, "Core.vcxproj"),
-                """<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003"><ItemGroup><ClCompile Include="..\..\Core\a.cpp" /></ItemGroup></Project>""");
+                """<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">""" +
+                """<ItemGroup><ClCompile Include="..\..\Core\a.cpp" /></ItemGroup></Project>""");
             File.WriteAllText(Path.Combine(vs, "CMakeCXXCompilerId.cpp"), "int main() { return 0; }\n");
 
             var s = CppTargetDetector.Suggest(root);
@@ -105,7 +108,8 @@ public class MacroEntryTests
             Assert.Equal("flags", s.Config.Cpp.CompileFrom);
             Assert.DoesNotContain("build/**", s.Config.Include);
             Assert.Contains("build/**", s.Config.Exclude);
-            Assert.Equal(1, s.SourceCount); // build 안의 컴파일러 확인용 .cpp 는 세지 않는다
+            // build 안의 컴파일러 확인용 .cpp 는 세지 않는다
+            Assert.Equal(1, s.SourceCount);
         }
         finally
         {
@@ -156,9 +160,12 @@ public class MacroEntryTests
                 Exclude = ["Ext/**"],
             };
 
-            var graph = await new CppTraceAnalyzer().AnalyzeAsync(config, new WorkPaths(data, "gtest"), null, CancellationToken.None);
+            var graph =
+                await new CppTraceAnalyzer().AnalyzeAsync(config, new WorkPaths(data, "gtest"), null,
+                                                          CancellationToken.None);
 
-            Assert.Equal(["Adds", "Comments", "Externals", "OneLine", "Sibling", "Streams", "Templates"], graph.EntryPoints.Select(e => e.Label).Order());
+            Assert.Equal(["Adds", "Comments", "Externals", "OneLine", "Sibling", "Streams", "Templates"],
+                         graph.EntryPoints.Select(e => e.Label).Order());
             // 진입점 파일이 한 폴더뿐이라 묶음 이름은 클래스(테스트 묶음)만 남는다
             Assert.All(graph.EntryPoints, e => Assert.Equal("Calc", e.Group));
 

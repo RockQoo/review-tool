@@ -18,7 +18,8 @@ public class TargetDetectorTests
         Assert.Equal(2, s.SourceCount);
 
         var register = s.Presets.Single(p => p.Preset.Name == "멤버 함수 등록");
-        Assert.Equal(1, register.Matches);   // 주석 속 Register(&Handler::Init) 은 세지 않음
+        // 주석 속 Register(&Handler::Init) 은 세지 않음
+        Assert.Equal(1, register.Matches);
         Assert.True(register.Enabled);
         Assert.Contains("Handler::HandleMove", register.Samples);
 
@@ -35,7 +36,8 @@ public class TargetDetectorTests
         {
             var src = Directory.CreateDirectory(Path.Combine(root, "Server", "Game", "Src")).FullName;
             File.WriteAllText(Path.Combine(root, "Server", "Game", "Game.vcxproj"),
-                """<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003"><ItemGroup><ClCompile Include="Src\a.cpp" /></ItemGroup></Project>""");
+                """<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">""" +
+                """<ItemGroup><ClCompile Include="Src\a.cpp" /></ItemGroup></Project>""");
             File.WriteAllText(Path.Combine(src, "a.cpp"), "void A::Init()\n{\n    table[Id::X] = &A::HandleX;\n}\n");
             Directory.CreateDirectory(Path.Combine(root, "3rd", "lib"));
             File.WriteAllText(Path.Combine(root, "3rd", "lib", "x.vcxproj"), "<Project />");

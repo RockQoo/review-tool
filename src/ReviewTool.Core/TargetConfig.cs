@@ -34,9 +34,9 @@ public sealed class TargetConfig
     // 점검 규칙(4단계). 분석 결과를 바꾸지 않으므로 고쳐도 재분석할 필요가 없다(ContentHash 에서 뺀다).
     public List<CheckRule> Checks { get; set; } = CheckRule.Defaults();
 
-    public int MaxDepth { get; set; } = 8;
-    public int MaxNodes { get; set; } = 3000;
-    public int MaxCodeLines { get; set; } = 200;
+    public Int32 MaxDepth { get; set; } = 8;
+    public Int32 MaxNodes { get; set; } = 3000;
+    public Int32 MaxCodeLines { get; set; } = 200;
 
     // C++ 전용 설정
     public CppOptions Cpp { get; set; } = new();
@@ -81,7 +81,9 @@ public sealed class TargetConfig
     // 대상 이름 = 파일 이름(targets/<이름>.json)이라 소문자·숫자·_.- 만 남긴다
     public static string SanitizeName(string name)
     {
-        var s = System.Text.RegularExpressions.Regex.Replace(name.Trim().ToLowerInvariant(), @"[^a-z0-9_.-]+", "-").Trim('-');
+        var s =
+            System.Text.RegularExpressions.Regex.Replace(name.Trim().ToLowerInvariant(), @"[^a-z0-9_.-]+", "-")
+                .Trim('-');
         return s.Length == 0 ? "target" : s;
     }
 
@@ -186,5 +188,5 @@ public sealed class CppOptions
     // 표준 라이브러리 헤더 경로. 비우면 Windows 에서는 Visual Studio 를 찾아 자동으로 채운다.
     public List<string> SystemIncludeDirs { get; set; } = [];
     public bool DetectMsvc { get; set; } = true;
-    public int IndexTimeoutSeconds { get; set; } = 600;
+    public Int32 IndexTimeoutSeconds { get; set; } = 600;
 }

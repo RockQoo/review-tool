@@ -108,7 +108,8 @@ public sealed class TrailService : IAsyncDisposable
                 {
                     return cached.Resolver;
                 }
-                old = cached.Resolver;   // 설정이 바뀌었다: 새로 만든다
+                // 설정이 바뀌었다: 새로 만든다
+                old = cached.Resolver;
             }
             created = config.Language switch
             {
@@ -132,7 +133,8 @@ public sealed class TrailService : IAsyncDisposable
         }
     }
 
-    public async Task<DefinitionResult> ResolveAsync(string target, string relativeFile, int line, int column, CancellationToken ct)
+    public async Task<DefinitionResult> ResolveAsync(string target, string relativeFile, Int32 line, Int32 column,
+                                                     CancellationToken ct)
     {
         if (workspace_.RunningTarget == target)
         {

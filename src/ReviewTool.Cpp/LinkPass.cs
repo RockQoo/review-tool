@@ -54,14 +54,15 @@ internal static partial class LinkPass
     }
 
     // 등록 줄에서 &C::H 앞에 있는 호출의 받는 쪽: "dispatcher_.Register(this, &C::H)" -> dispatcher_
-    internal static string? RegistrationReceiver(string line, int handlerColumn)
+    internal static string? RegistrationReceiver(string line, Int32 handlerColumn)
     {
         var before = line[..Math.Min(handlerColumn, line.Length)];
         var m = Regex.Matches(before, @"([A-Za-z_]\w*(?:\(\))?)\s*(?:\.|->)\s*\w+\s*\(").LastOrDefault();
         return m?.Groups[1].Value;
     }
 
-    public static int LinkDispatchers(TargetConfig config, TraceGraph graph, IReadOnlyList<Registration> registrations,
+    public static Int32 LinkDispatchers(TargetConfig config, TraceGraph graph,
+                                        IReadOnlyList<Registration> registrations,
                                       Func<string, string[]> readLines)
     {
         if (string.IsNullOrWhiteSpace(config.DispatchCall) || registrations.Count == 0)
@@ -69,7 +70,8 @@ internal static partial class LinkPass
             return 0;
         }
         var dispatch = new Regex(config.DispatchCall);
-        var dispatchEdges = graph.Edges.Where(e => graph.Nodes.TryGetValue(e.To, out var n) && dispatch.IsMatch(n.Name)).ToList();
+        var dispatchEdges =
+            graph.Edges.Where(e => graph.Nodes.TryGetValue(e.To, out var n) && dispatch.IsMatch(n.Name)).ToList();
         var existing = graph.Edges.Select(e => (e.From, e.To)).ToHashSet();
         var linked = 0;
         foreach (var edge in dispatchEdges)
@@ -88,7 +90,8 @@ internal static partial class LinkPass
                     continue;
                 }
                 foreach (var reg in registrations.Where(r => r.Receiver == receiver &&
-                                                             string.Equals(r.RelativeFile, site.File, StringComparison.OrdinalIgnoreCase)))
+                                                             string.Equals(r.RelativeFile, site.File,
+                                                                 StringComparison.OrdinalIgnoreCase)))
                 {
                     if (!existing.Add((edge.From, reg.HandlerNodeId)))
                     {
@@ -109,7 +112,8 @@ internal static partial class LinkPass
     }
 
     // 선언만 있는 메서드(NoDefinition)마다, 그 클래스를 상속한 클래스의 같은 이름 메서드 정의를 찾는다.
-    public static async Task<int> FindImplementationsAsync(TargetConfig config, TraceGraph graph, ClangdSession session,
+    public static async Task<Int32> FindImplementationsAsync(TargetConfig config, TraceGraph graph,
+                                                             ClangdSession session,
                                                            Func<string, bool> filter, Func<string, string[]> readLines,
                                                            CancellationToken ct)
     {
@@ -172,22 +176,25 @@ internal static partial class LinkPass
                 foreach (var s in symbols.OfType<JsonObject>())
                 {
                     var container = s["containerName"]?.GetValue<string>() ?? "";
-                    if (s["name"]?.GetValue<string>() != method || !(container == d || container.EndsWith("::" + d, StringComparison.Ordinal)))
+                    if (s["name"]?.GetValue<string>() != method ||
+                        !(container == d || container.EndsWith("::" + d, StringComparison.Ordinal)))
                     {
                         continue;
                     }
                     var loc = s["location"]!;
                     var path = PathUri.ToPath(loc["uri"]!.GetValue<string>());
-                    var line0 = loc["range"]!["start"]!["line"]!.GetValue<int>();
-                    var col = loc["range"]!["start"]!["character"]!.GetValue<int>();
+                    var line0 = loc["range"]!["start"]!["line"]!.GetValue<Int32>();
+                    var col = loc["range"]!["start"]!["character"]!.GetValue<Int32>();
                     var rel = Path.GetRelativePath(config.Root, path).Replace('\\', '/');
-                    if (rel.StartsWith("..", StringComparison.Ordinal) || !FunctionBody.Find(readLines(path), line0, col).HasBody)
+                    if (rel.StartsWith("..", StringComparison.Ordinal) ||
+                        !FunctionBody.Find(readLines(path), line0, col).HasBody)
                     {
                         continue;
                     }
                     if (node.Implementations.All(i => i.File != rel || i.Line != line0 + 1))
                     {
-                        node.Implementations.Add(new ImplementationRef { Name = $"{d}::{method}", File = rel, Line = line0 + 1 });
+                        node.Implementations.Add(
+                            new ImplementationRef { Name = $"{d}::{method}", File = rel, Line = line0 + 1 });
                         found++;
                     }
                 }
@@ -196,7 +203,8 @@ internal static partial class LinkPass
         return found;
     }
 
-    [GeneratedRegex(@"\b(?:class|struct)\s+(?:\w+\s+)*?(?<name>[A-Za-z_]\w*)(?:\s+final)?\s*:(?!:)\s*(?<bases>[^{;]+)\{")]
+    [GeneratedRegex(@"\b(?:class|struct)\s+(?:\w+\s+)*?(?<name>[A-Za-z_]\w*)(?:\s+final)?\s*:(?!:)" +
+        @"\s*(?<bases>[^{;]+)\{")]
     private static partial Regex ClassDecl();
 
 }

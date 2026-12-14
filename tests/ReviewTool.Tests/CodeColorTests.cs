@@ -15,19 +15,23 @@ public class CodeColorTests
         var lines = new[] { "    const auto x = Foo(\"a \\\" b\", 1'000, 0x1F); // 끝", "#include <vector>" };
         var colored = Lines(lines, "cpp");
 
-        Assert.Equal(lines, colored.Select(l => string.Concat(l.Select(t => t.Text))));   // 글자는 그대로
-        Assert.Equal("Keyword:const|Keyword:auto|String:\"a \\\" b\"|Number:1'000|Number:0x1F|Comment:// 끝", Show(colored[0]));
+        // 글자는 그대로
+        Assert.Equal(lines, colored.Select(l => string.Concat(l.Select(t => t.Text))));
+        Assert.Equal("Keyword:const|Keyword:auto|String:\"a \\\" b\"|Number:1'000|Number:0x1F|Comment:// 끝",
+                     Show(colored[0]));
         Assert.Equal("Preprocessor:#include <vector>", Show(colored[1]));
     }
 
     [Fact]
     public void 여러_줄_주석과_원시_문자열은_다음_줄로_이어진다()
     {
-        var lines = new[] { "int a; /* 시작", "  가운데 return", "끝 */ return a;", "auto s = R\"x(줄1", "줄2 \" 따옴표)x\"; int b;" };
+        var lines =
+            new[] { "int a; /* 시작", "  가운데 return", "끝 */ return a;", "auto s = R\"x(줄1", "줄2 \" 따옴표)x\"; int b;" };
         var colored = Lines(lines, "cpp");
 
         Assert.Equal("Keyword:int|Comment:/* 시작", Show(colored[0]));
-        Assert.Equal("Comment:  가운데 return", Show(colored[1]));                       // 주석 안 return 은 키워드 아님
+        // 주석 안 return 은 키워드 아님
+        Assert.Equal("Comment:  가운데 return", Show(colored[1]));
         Assert.Equal("Comment:끝 */|Keyword:return", Show(colored[2]));
         Assert.Equal("Keyword:auto|String:R\"x(줄1", Show(colored[3]));
         Assert.Equal("String:줄2 \" 따옴표)x\"|Keyword:int", Show(colored[4]));
@@ -36,7 +40,9 @@ public class CodeColorTests
     [Fact]
     public void CSharp_축자_보간_원시_문자열()
     {
-        var lines = new[] { "var p = @\"C:\\a \"\"b\"\"", "끝\"; string s = $\"{x}\";", "var r = \"\"\"", "raw \" text", "\"\"\"; lock (gate_) { }" };
+        var lines =
+            new[] { "var p = @\"C:\\a \"\"b\"\"", "끝\"; string s = $\"{x}\";", "var r = \"\"\"", "raw \" text",
+                   "\"\"\"; lock (gate_) { }" };
         var colored = Lines(lines, "csharp");
 
         Assert.Equal("Keyword:var|String:@\"C:\\a \"\"b\"\"", Show(colored[0]));
@@ -44,7 +50,8 @@ public class CodeColorTests
         Assert.Equal("Keyword:var|String:\"\"\"", Show(colored[2]));
         Assert.Equal("String:raw \" text", Show(colored[3]));
         Assert.Equal("String:\"\"\"|Keyword:lock", Show(colored[4]));
-        Assert.DoesNotContain(Lines(["lock"], "cpp")[0], t => t.Kind == Kind.Keyword);         // 언어마다 키워드가 다르다
+        // 언어마다 키워드가 다르다
+        Assert.DoesNotContain(Lines(["lock"], "cpp")[0], t => t.Kind == Kind.Keyword);
     }
 
     [Fact]

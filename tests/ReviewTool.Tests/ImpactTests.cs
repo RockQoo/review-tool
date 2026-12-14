@@ -33,7 +33,8 @@ public class ImpactTests
         Assert.Equal(["P1", "P2"], r.Entries.Select(e => e.Entry.Label));
         Assert.Equal(["E1", "A", "C"], r.Entries[0].Path);
         Assert.Equal(["E2", "B", "A", "C"], r.Entries[1].Path);
-        Assert.Equal(4, r.CallerCount);   // A, E1, B, E2
+        // A, E1, B, E2
+        Assert.Equal(4, r.CallerCount);
     }
 
     [Fact]

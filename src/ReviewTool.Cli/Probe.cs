@@ -6,12 +6,13 @@ using ReviewTool.Cpp;
 //   review-tool probe <targets/이름.json> <상대경로> <줄(1부터)> <열(0부터)> [workspace 심볼 질의]
 internal static class Probe
 {
-    public static async Task<int> RunAsync(TargetConfig config, WorkPaths paths, string[] args)
+    public static async Task<Int32> RunAsync(TargetConfig config, WorkPaths paths, string[] args)
     {
         var file = Path.Combine(config.Root, args[2]);
-        var line = int.Parse(args[3], CultureInfo.InvariantCulture) - 1;
-        var col = int.Parse(args[4], CultureInfo.InvariantCulture);
-        await using var session = await ClangdSession.StartAsync(ClangdSession.FindClangd(config.Cpp.Clangd), config.Root,
+        var line = Int32.Parse(args[3], CultureInfo.InvariantCulture) - 1;
+        var col = Int32.Parse(args[4], CultureInfo.InvariantCulture);
+        await using var session = await ClangdSession.StartAsync(ClangdSession.FindClangd(config.Cpp.Clangd),
+                                                                 config.Root,
                                                                  paths.CompileDbDirectory, CancellationToken.None);
         await session.OpenAsync(file, CancellationToken.None);
         await session.WaitForIndexAsync(TimeSpan.FromSeconds(5), TimeSpan.FromMinutes(5), CancellationToken.None);

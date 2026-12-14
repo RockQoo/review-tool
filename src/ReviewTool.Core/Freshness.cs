@@ -6,9 +6,10 @@ namespace ReviewTool.Core;
 // (git checkout 처럼 시각만 바뀌는 경우를 "바뀜"으로 세지 않으려고).
 public sealed class InputFile
 {
-    public string File { get; set; } = "";   // 루트 기준 상대 경로
-    public long Size { get; set; }
-    public long LastWriteTicks { get; set; }
+    // 루트 기준 상대 경로
+    public string File { get; set; } = "";
+    public Int64 Size { get; set; }
+    public Int64 LastWriteTicks { get; set; }
     public string Hash { get; set; } = "";
 
     public static InputFile Read(string root, string path)
@@ -32,15 +33,18 @@ public sealed class InputFile
 
 public enum FreshnessState
 {
-    Fresh,      // 기록한 입력과 지금 파일이 모두 같다
-    Stale,      // 바뀐 파일, 지운 파일, 새 파일, 설정 변경 중 하나 이상
-    Unknown,    // 확인할 수 없다(입력 기록이 없는 옛 결과 등). Fresh 라고 하지 않는다
+    // 기록한 입력과 지금 파일이 모두 같다
+    Fresh,
+    // 바뀐 파일, 지운 파일, 새 파일, 설정 변경 중 하나 이상
+    Stale,
+    // 확인할 수 없다(입력 기록이 없는 옛 결과 등). Fresh 라고 하지 않는다
+    Unknown,
 }
 
 public sealed record FreshnessReport(FreshnessState State, IReadOnlyList<string> Changed, IReadOnlyList<string> Added,
                                      IReadOnlyList<string> Removed, bool ConfigChanged, string? Reason = null)
 {
-    public int Count => Changed.Count + Added.Count + Removed.Count + (ConfigChanged ? 1 : 0);
+    public Int32 Count => Changed.Count + Added.Count + Removed.Count + (ConfigChanged ? 1 : 0);
 
     public bool IsChanged(string relativeFile) =>
         Changed.Contains(relativeFile, StringComparer.OrdinalIgnoreCase) ||
@@ -50,7 +54,8 @@ public sealed record FreshnessReport(FreshnessState State, IReadOnlyList<string>
 public static class Freshness
 {
     // currentFiles: 지금 분석한다면 입력이 될 파일들(절대 경로). 언어 어댑터가 같은 규칙으로 만든다.
-    public static FreshnessReport Evaluate(TraceGraph graph, IEnumerable<string> currentFiles, string? currentConfigHash)
+    public static FreshnessReport Evaluate(TraceGraph graph, IEnumerable<string> currentFiles,
+                                           string? currentConfigHash)
     {
         if (graph.Inputs.Count == 0)
         {
@@ -86,9 +91,13 @@ public static class Freshness
             }
         }
         var removed = recorded.Keys.Where(k => !seen.Contains(k)).ToList();
-        var configChanged = currentConfigHash is not null && graph.ConfigHash.Length > 0 && currentConfigHash != graph.ConfigHash;
-        var state = changed.Count + added.Count + removed.Count == 0 && !configChanged ? FreshnessState.Fresh : FreshnessState.Stale;
-        return new FreshnessReport(state, changed.Order().ToList(), added.Order().ToList(), removed.Order().ToList(), configChanged);
+        var configChanged = currentConfigHash is not null && graph.ConfigHash.Length > 0 &&
+            currentConfigHash != graph.ConfigHash;
+        var state = changed.Count + added.Count + removed.Count == 0 && !configChanged
+            ? FreshnessState.Fresh
+            : FreshnessState.Stale;
+        return new FreshnessReport(state, changed.Order().ToList(), added.Order().ToList(), removed.Order().ToList(),
+                                   configChanged);
     }
 
     public static string HashText(string text) =>

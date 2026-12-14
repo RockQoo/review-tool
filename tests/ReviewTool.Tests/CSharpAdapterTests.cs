@@ -9,7 +9,9 @@ public class CSharpAdapterTests
     private static string Fixture => Path.Combine(AppContext.BaseDirectory, "Fixtures", "csharp");
 
     // main 이 부르는 함수
-    private static readonly string[] MainCalls = ["Game::Server::Config::Load", "Game::Common::Dispatcher::Register", "Game::Server::LoginHandler::LoginHandler"];
+    private static readonly string[] MainCalls =
+        ["Game::Server::Config::Load", "Game::Common::Dispatcher::Register",
+         "Game::Server::LoginHandler::LoginHandler"];
 
     [Fact]
     public void 폴더를_보고_CSharp_설정을_제안한다()
@@ -22,7 +24,8 @@ public class CSharpAdapterTests
         Assert.Equal("csharp", s.Config.Language);
         Assert.Equal(["메서드 등록", "시작 함수"], s.Presets.Where(p => p.Enabled).Select(p => p.Preset.Name));
         Assert.Contains("handler.HandleLogin", s.Presets.First().Samples.Select(x => "handler." + x));
-        Assert.Equal(3, s.SourceCount);   // Net.cs, Program.cs, LoginHandler.cs (bin/obj 제외)
+        // Net.cs, Program.cs, LoginHandler.cs (bin/obj 제외)
+        Assert.Equal(3, s.SourceCount);
     }
 
     private static async Task<(TraceGraph Graph, TraceIndex Index, TargetConfig Config)> Analyze()
@@ -31,7 +34,9 @@ public class CSharpAdapterTests
         var data = Directory.CreateTempSubdirectory("rt-cs").FullName;
         try
         {
-            var graph = await new CSharpTraceAnalyzer().AnalyzeAsync(config, new WorkPaths(data, "cs-sample"), null, CancellationToken.None);
+            var graph =
+                await new CSharpTraceAnalyzer().AnalyzeAsync(config, new WorkPaths(data, "cs-sample"), null,
+                                                             CancellationToken.None);
             return (graph, new TraceIndex(graph), config);
         }
         finally
@@ -53,21 +58,28 @@ public class CSharpAdapterTests
         Assert.Contains("lock (gate_)", login.Code);
 
         var calls = index.ChildrenOf(login.Id).Select(e => g.Nodes[e.To].Name).ToList();
-        Assert.Equal(["Game::Common::IRepository::Load", "Game::Common::Session::Send", "System::Collections::Generic::List::ForEach",
-                      "Game::Common::Audit::Write"], calls);                       // 소스 순서, 람다 안 호출 포함
-        var send = index.ChildrenOf(login.Id).Single(e => g.Nodes[e.To].Name.EndsWith("Session::Send", StringComparison.Ordinal));
-        Assert.Equal((16, 20), (send.CallSites[0].Line, send.CallSites[0].Column));   // 메서드 이름 위치(열은 0부터)
+        // 소스 순서, 람다 안 호출 포함
+        Assert.Equal(["Game::Common::IRepository::Load", "Game::Common::Session::Send",
+                      "System::Collections::Generic::List::ForEach", "Game::Common::Audit::Write"], calls);
+        var send =
+            index.ChildrenOf(login.Id)
+                .Single(e => g.Nodes[e.To].Name.EndsWith("Session::Send", StringComparison.Ordinal));
+        // 메서드 이름 위치(열은 0부터)
+        Assert.Equal((16, 20), (send.CallSites[0].Line, send.CallSites[0].Column));
 
         // 인터페이스 메서드: 구현 후보(Roslyn 상속 정보), 바깥 라이브러리: 외부
         var load = g.Nodes.Values.Single(n => n.Name == "Game::Common::IRepository::Load");
         Assert.Equal(StopReason.NoDefinition, load.Stop);
         Assert.Equal(["Game::Server::SqlRepository::Load"], load.Implementations.Select(i => i.Name));
-        Assert.Equal(StopReason.External, g.Nodes.Values.Single(n => n.Name.EndsWith("List::ForEach", StringComparison.Ordinal)).Stop);
+        Assert.Equal(StopReason.External,
+                     g.Nodes.Values.Single(n => n.Name.EndsWith("List::ForEach", StringComparison.Ordinal)).Stop);
 
         // main: 설정 → 생성자 → 등록(주소만 넘긴 HandleLogin 은 호출이 아니다)
         var main = g.Nodes[g.EntryPoints[1].NodeId];
-        Assert.Equal(MainCalls.Order(),   // SqlRepository 의 기본 생성자는 컴파일러가 만든 것이라 뺀다
-                     index.ChildrenOf(main.Id).Select(e => g.Nodes[e.To].Name).Where(n => !n.StartsWith("ext", StringComparison.Ordinal)).Order());
+        // SqlRepository 의 기본 생성자는 컴파일러가 만든 것이라 뺀다
+        Assert.Equal(MainCalls.Order(),
+                     index.ChildrenOf(main.Id).Select(e => g.Nodes[e.To].Name)
+                         .Where(n => !n.StartsWith("ext", StringComparison.Ordinal)).Order());
     }
 
     [Fact]
@@ -76,10 +88,12 @@ public class CSharpAdapterTests
         var (g, index, config) = await Analyze();
         var login = g.EntryPoints[0].NodeId;
 
-        Assert.Contains(g.Messages, m => m.Role == MessageRole.Send && m.NodeId == login && m.Key == "S2CLoginResult" && m.How == "직접");
+        Assert.Contains(g.Messages, m => m.Role == MessageRole.Send && m.NodeId == login && m.Key == "S2CLoginResult" &&
+                        m.How == "직접");
 
         var report = Checks.Run(config.Checks, g, index, Checks.ReadFrom(config.Root));
-        var locked = Assert.Single(report.Findings, f => f.Kind == Checks.ForbidInScope);   // C# lock (x) { } 안의 Send
+        // C# lock (x) { } 안의 Send
+        var locked = Assert.Single(report.Findings, f => f.Kind == Checks.ForbidInScope);
         Assert.Equal((login, Certainty.High), (locked.NodeId, locked.Certainty));
         Assert.Equal([16], locked.Evidence.Select(e => e.Site.Line));
 
@@ -87,7 +101,8 @@ public class CSharpAdapterTests
         Assert.Contains(handler.Members, m => m.Name == "gate_" && m.Kind == "field");
         Assert.Contains(handler.Members, m => m.Name == "HandleLogin" && m.Kind == "method");
         Assert.Equal(["IRepository"], g.Types.Single(t => t.Name == "Game::Server::SqlRepository").Bases);
-        Assert.Contains(g.Inputs, i => i.File == "GameServer/GameServer.csproj");     // 신선도: 프로젝트 파일도
+        // 신선도: 프로젝트 파일도
+        Assert.Contains(g.Inputs, i => i.File == "GameServer/GameServer.csproj");
     }
 
     [Fact]
@@ -98,25 +113,36 @@ public class CSharpAdapterTests
         try
         {
             var app = Directory.CreateDirectory(Path.Combine(root, "App")).FullName;
-            File.WriteAllText(Path.Combine(app, "App.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup></Project>");
-            File.WriteAllText(Path.Combine(app, "App.Other.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\" />");   // 같은 폴더에 하나 더
+            File.WriteAllText(Path.Combine(app, "App.csproj"),
+                "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>Exe</OutputType>" +
+                "</PropertyGroup></Project>");
+            // 같은 폴더에 하나 더
+            File.WriteAllText(Path.Combine(app, "App.Other.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\" />");
             File.WriteAllText(Path.Combine(app, "Program.cs"), "Work.A();\nWork.B();\n");
             File.WriteAllText(Path.Combine(app, "Work.cs"),
-                "static class Work\n{\n    public static void A() { C(); D(); }\n    public static void B() { }\n    static void C() { }\n    static void D() { }\n}\n");
+                "static class Work\n{\n    public static void A() { C(); D(); }\n    public static void B() { }\n" +
+                "    static void C() { }\n    static void D() { }\n}\n");
 
             var s = CSharpTargetDetector.Suggest(root, "top");
             var start = Assert.Single(s.Presets, p => p.Enabled);
-            Assert.Equal("시작 함수", start.Preset.Name);                                      // 최상위 문도 시작 지점
+            // 최상위 문도 시작 지점
+            Assert.Equal("시작 함수", start.Preset.Name);
             Assert.Contains("최상위 문(App/Program.cs)", start.Samples);
 
-            var g = await new CSharpTraceAnalyzer().AnalyzeAsync(s.Config, new WorkPaths(data, "top"), null, CancellationToken.None);
+            var g =
+                await new CSharpTraceAnalyzer().AnalyzeAsync(s.Config, new WorkPaths(data, "top"), null,
+                                                             CancellationToken.None);
             var main = g.Nodes[Assert.Single(g.EntryPoints).NodeId];
             Assert.Equal(("Program::Main", "App / Program"), (main.Name, g.EntryPoints[0].Group));
             Assert.Contains(g.Diagnostics, d => d.Contains(".csproj 가 2개", StringComparison.Ordinal));
-            Assert.Equal(5, g.Nodes.Count);                                                      // Main, A, B, C, D
+            // Main, A, B, C, D
+            Assert.Equal(5, g.Nodes.Count);
 
-            s.Config.MaxNodes = 3;                                                               // 상한은 노드를 만들기 전에
-            var cut = await new CSharpTraceAnalyzer().AnalyzeAsync(s.Config, new WorkPaths(data, "top"), null, CancellationToken.None);
+            // 상한은 노드를 만들기 전에
+            s.Config.MaxNodes = 3;
+            var cut =
+                await new CSharpTraceAnalyzer().AnalyzeAsync(s.Config, new WorkPaths(data, "top"), null,
+                                                             CancellationToken.None);
             Assert.Equal(3, cut.Nodes.Count);
             Assert.Contains(cut.Diagnostics, d => d.Contains("노드 수 제한(3)", StringComparison.Ordinal));
         }

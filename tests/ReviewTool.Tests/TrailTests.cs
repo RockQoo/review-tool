@@ -6,26 +6,29 @@ namespace ReviewTool.Tests;
 // 트레일(8-A) 트리 규칙·저장·지금 코드에서 다시 찾기. 언어 서버 없이 돈다(범위 찾기는 C++ 의 소스 텍스트 규칙).
 public class TrailTests
 {
-    private static DefinitionTarget Target(string name, string file = "Src/A.cpp", int line = 1, string sig = "") => new()
-    {
-        Name = name,
-        Kind = DefinitionKind.Function,
-        File = file,
-        StartLine = line,
-        EndLine = line + 2,
-        NameLine = line,
-        HasBody = true,
-        Signature = sig.Length > 0 ? sig : $"void {name}()",
-        BodyHash = "h-" + name,
-    };
+    private static DefinitionTarget Target(string name, string file = "Src/A.cpp", Int32 line = 1, string sig = "") =>
+        new()
+        {
+            Name = name,
+            Kind = DefinitionKind.Function,
+            File = file,
+            StartLine = line,
+            EndLine = line + 2,
+            NameLine = line,
+            HasBody = true,
+            Signature = sig.Length > 0 ? sig : $"void {name}()",
+            BodyHash = "h-" + name,
+        };
 
-    private static TrailSite Site(int offset, int column, string text) => new() { Offset = offset, Line = 10 + offset, Column = column, Text = text };
+    private static TrailSite Site(Int32 offset, Int32 column, string text) =>
+        new() { Offset = offset, Line = 10 + offset, Column = column, Text = text };
 
     [Fact]
     public void 같은_노드에서_누르면_형제_자식_안에서_누르면_손자()
     {
         var trail = Trail.Start(Target("Zone::Handle"));
-        Assert.Equal("Zone::Handle", trail.Name);   // 기본 이름 = 시작 함수
+        // 기본 이름 = 시작 함수
+        Assert.Equal("Zone::Handle", trail.Name);
 
         var a = trail.Attach(trail.Root.Id, Site(2, 4, "Move"), Target("World::Move")).Node;
         var b = trail.Attach(trail.Root.Id, Site(3, 4, "Send"), Target("Net::Send")).Node;
@@ -70,7 +73,8 @@ public class TrailTests
         Assert.False(trail.Remove(trail.Root.Id));
         Assert.True(trail.Remove(a.Id));
         Assert.Equal(["Root", "D"], trail.Nodes.Select(n => n.Name));
-        Assert.Equal(1, trail.NumberOf(d));   // 번호가 다시 매겨진다
+        // 번호가 다시 매겨진다
+        Assert.Equal(1, trail.NumberOf(d));
     }
 
     [Fact]
@@ -78,11 +82,13 @@ public class TrailTests
     {
         var trail = Trail.Start(Target("Root"));
         var a = trail.Attach(trail.Root.Id, Site(5, 0, "A"), Target("A")).Node;
-        var b = trail.Attach(trail.Root.Id, Site(1, 0, "B"), Target("B")).Node;   // 본문 위쪽이어도 누른 순서가 뒤
+        // 본문 위쪽이어도 누른 순서가 뒤
+        var b = trail.Attach(trail.Root.Id, Site(1, 0, "B"), Target("B")).Node;
         Assert.Equal(["A", "B"], trail.ChildrenOf(trail.Root.Id).Select(n => n.Name));
         Assert.True(trail.Move(b.Id, -1));
         Assert.Equal(["B", "A"], trail.ChildrenOf(trail.Root.Id).Select(n => n.Name));
-        Assert.False(trail.Move(b.Id, -1));   // 맨 앞
+        // 맨 앞
+        Assert.False(trail.Move(b.Id, -1));
         Assert.Equal(2, trail.NumberOf(a));
     }
 
@@ -93,7 +99,9 @@ public class TrailTests
         try
         {
             var paths = new WorkPaths(data, "t");
-            var trail = Trail.FromPath([(Target("Root"), null), (Target("A"), Site(2, 4, "A")), (Target("B"), Site(1, 0, "B"))]);
+            var trail =
+                Trail.FromPath(
+                    [(Target("Root"), null), (Target("A"), Site(2, 4, "A")), (Target("B"), Site(1, 0, "B"))]);
             trail.Rename("  로그인 흐름 ");
             TrailStore.Save(paths, trail);
             Assert.True(File.Exists(Path.Combine(data, "t", "trails", trail.Id + ".json")));
@@ -128,10 +136,18 @@ public class TrailTests
         {
             var file = Path.Combine(root, "A.cpp");
             File.WriteAllText(file, "void Move(int x)\n{\n    Step(x);\n}\n");
-            var finder = new ClangdDefinitionResolver(new TargetConfig { Root = root }, new WorkPaths(root, "w", create: false));
+            var finder =
+                new ClangdDefinitionResolver(new TargetConfig { Root = root }, new WorkPaths(root, "w", create: false));
             string[] Read(string p) => File.Exists(p) ? File.ReadAllLines(p) : [];
 
-            var target = new DefinitionTarget { Name = "Move", File = "A.cpp", NameLine = 1, NameColumn = 5, Kind = DefinitionKind.Function };
+            var target = new DefinitionTarget
+            {
+                Name = "Move",
+                File = "A.cpp",
+                NameLine = 1,
+                NameColumn = 5,
+                Kind = DefinitionKind.Function
+            };
             TrailSource.Fill(target, Read(file), finder);
             Assert.Equal((1, 4, true), (target.StartLine, target.EndLine, target.HasBody));
             var node = Trail.Start(target).Root;
@@ -184,32 +200,76 @@ public class TrailTests
         var t = TrailSource.FromNode(node);
         Assert.Equal((3, 12), (t.NameLine, t.NameColumn));
         Assert.Equal("World::Move|void World::Move(int x)", Trail.Start(t).Root.Key);
-        Assert.Equal(ReviewLog.KeyOf(node), Trail.Start(t).Root.Key);   // 검토 기록과 같은 열쇠
+        // 검토 기록과 같은 열쇠
+        Assert.Equal(ReviewLog.KeyOf(node), Trail.Start(t).Root.Key);
 
         // 정의 찾기가 짧은 이름만 준 경우: 같은 파일·같은 줄 노드의 한정 이름으로
         var graph = new TraceGraph { Nodes = { ["n1"] = node } };
-        var resolved = new DefinitionTarget { Name = "Move", File = "Src/World.cpp", StartLine = 3, Kind = DefinitionKind.Method };
-        var merged = TrailLinks.Merge(DefinitionResult.Found([resolved]), graph, Trail.Start(t).Root, 1, "", new NoSpan(), _ => []);
+        var resolved =
+            new DefinitionTarget { Name = "Move", File = "Src/World.cpp", StartLine = 3, Kind = DefinitionKind.Method };
+        var merged =
+            TrailLinks.Merge(DefinitionResult.Found([resolved]), graph, Trail.Start(t).Root, 1, "", new NoSpan(),
+                             _ => []);
         Assert.Equal("World::Move", Assert.Single(merged).Name);
     }
 
     [Fact]
     public void 분석_결과의_추정_연결을_후보로_더한다()
     {
-        var caller = new TraceNode { Id = "c", Name = "Zone::OnPacket", File = "Z.cpp", StartLine = 1, EndLine = 9, Signature = "void Zone::OnPacket()", Code = "void Zone::OnPacket()\n{\n}" };
-        var dispatch = new TraceNode { Id = "d", Name = "Dispatcher::Dispatch", File = "D.cpp", StartLine = 1, EndLine = 3, Signature = "void Dispatcher::Dispatch()", Code = "x" };
-        var handler = new TraceNode { Id = "h", Name = "Zone::HandleMove", File = "Z.cpp", StartLine = 20, EndLine = 25, Signature = "void Zone::HandleMove()", Code = "void Zone::HandleMove()\n{\n}" };
+        var caller = new TraceNode
+        {
+            Id = "c",
+            Name = "Zone::OnPacket",
+            File = "Z.cpp",
+            StartLine = 1,
+            EndLine = 9,
+            Signature = "void Zone::OnPacket()",
+            Code = "void Zone::OnPacket()\n{\n}"
+        };
+        var dispatch = new TraceNode
+        {
+            Id = "d",
+            Name = "Dispatcher::Dispatch",
+            File = "D.cpp",
+            StartLine = 1,
+            EndLine = 3,
+            Signature = "void Dispatcher::Dispatch()",
+            Code = "x"
+        };
+        var handler = new TraceNode
+        {
+            Id = "h",
+            Name = "Zone::HandleMove",
+            File = "Z.cpp",
+            StartLine = 20,
+            EndLine = 25,
+            Signature = "void Zone::HandleMove()",
+            Code = "void Zone::HandleMove()\n{\n}"
+        };
         var graph = new TraceGraph
         {
             Nodes = { ["c"] = caller, ["d"] = dispatch, ["h"] = handler },
             Edges =
             {
                 new TraceEdge { From = "c", To = "d", CallSites = [new SourceRef { File = "Z.cpp", Line = 5 }] },
-                new TraceEdge { From = "c", To = "h", Resolution = "Registration", CallSites = [new SourceRef { File = "Z.cpp", Line = 5 }] },
+                new TraceEdge
+                {
+                    From = "c",
+                    To = "h",
+                    Resolution = "Registration",
+                    CallSites = [new SourceRef { File = "Z.cpp", Line = 5 }]
+                },
             },
         };
         var parent = Trail.Start(TrailSource.FromNode(caller)).Root;
-        var resolved = new DefinitionTarget { Name = "Dispatcher::Dispatch", File = "D.cpp", StartLine = 1, Kind = DefinitionKind.Method, Via = "정의" };
+        var resolved = new DefinitionTarget
+        {
+            Name = "Dispatcher::Dispatch",
+            File = "D.cpp",
+            StartLine = 1,
+            Kind = DefinitionKind.Method,
+            Via = "정의"
+        };
 
         var onLine = TrailLinks.Merge(DefinitionResult.Found([resolved]), graph, parent, 5, "", new NoSpan(), _ => []);
         Assert.Equal(["Dispatcher::Dispatch", "Zone::HandleMove"], onLine.Select(t => t.Name));
@@ -217,12 +277,13 @@ public class TrailTests
         Assert.Contains("추정", onLine[1].Via);
 
         // 다른 줄에서 누르면 더하지 않는다
-        Assert.Single(TrailLinks.Merge(DefinitionResult.Found([resolved]), graph, parent, 6, "", new NoSpan(), _ => []));
+        Assert.Single(
+            TrailLinks.Merge(DefinitionResult.Found([resolved]), graph, parent, 6, "", new NoSpan(), _ => []));
     }
 
     private sealed class NoSpan : ISourceSpanFinder
     {
-        public SourceSpan? SpanAt(IReadOnlyList<string> lines, int nameLine, int nameColumn) => null;
+        public SourceSpan? SpanAt(IReadOnlyList<string> lines, Int32 nameLine, Int32 nameColumn) => null;
     }
 
     [Fact]

@@ -4,7 +4,7 @@ namespace ReviewTool.Core;
 // "진입점·함수·호출 관계가 어떻게 바뀌었나"를 본다. AI 가 고친 뒤 의도하지 않은 흐름 변화를 찾는 용도.
 public static class SnapshotComparer
 {
-    public sealed record FunctionRef(string Key, string Name, string File, int Line, string? NodeId);
+    public sealed record FunctionRef(string Key, string Name, string File, Int32 Line, string? NodeId);
 
     public sealed record CompareResult(
         IReadOnlyList<string> ConditionWarnings,
@@ -18,8 +18,9 @@ public static class SnapshotComparer
         IReadOnlyList<(string From, string To)> CallsAdded,
         IReadOnlyList<(string From, string To)> CallsRemoved)
     {
-        public bool HasChanges => EntriesAdded.Count + EntriesRemoved.Count + FunctionsAdded.Count + FunctionsRemoved.Count +
-                                  BodyChanged.Count + SignatureChanged.Count + CallsAdded.Count + CallsRemoved.Count > 0;
+        public bool HasChanges =>
+            EntriesAdded.Count + EntriesRemoved.Count + FunctionsAdded.Count + FunctionsRemoved.Count +
+            BodyChanged.Count + SignatureChanged.Count + CallsAdded.Count + CallsRemoved.Count > 0;
     }
 
     public static readonly string[] Limits =
@@ -82,7 +83,9 @@ public static class SnapshotComparer
         foreach (var r in removed)
         {
             var hash = before.Nodes[r.NodeId!].BodyHash;
-            var same = added.Where(a => hash.Length > 0 && SameBodyIgnoringName(before.Nodes[r.NodeId!], after.Nodes[a.NodeId!])).ToList();
+            var same =
+                added.Where(a => hash.Length > 0 &&
+                            SameBodyIgnoringName(before.Nodes[r.NodeId!], after.Nodes[a.NodeId!])).ToList();
             if (same.Count == 1)
             {
                 renames.Add((r, same[0]));
@@ -93,7 +96,8 @@ public static class SnapshotComparer
         var cb = Calls(before, fb);
         var ca = Calls(after, fa);
         var display = Display(fb.Values.Concat(fa.Values));
-        string Show(string key) => display.TryGetValue(key, out var d) ? d : key.StartsWith("ext:", StringComparison.Ordinal) ? key[4..] : key;
+        string Show(string key) =>
+            display.TryGetValue(key, out var d) ? d : key.StartsWith("ext:", StringComparison.Ordinal) ? key[4..] : key;
         List<(string, string)> Readable(IEnumerable<(string From, string To)> calls) =>
             calls.Select(c => (Show(c.From), Show(c.To))).OrderBy(c => c.Item1).ThenBy(c => c.Item2).ToList();
 
@@ -115,7 +119,9 @@ public static class SnapshotComparer
     {
         var all = functions.GroupBy(f => f.Key).Select(g => g.First()).ToList();
         var nameCount = all.GroupBy(f => f.Name).ToDictionary(g => g.Key, g => g.Count());
-        return all.ToDictionary(f => f.Key, f => nameCount[f.Name] == 1 ? f.Name : $"{f.Name} [{f.Key[(f.Name.Length + 1)..]}]");
+        return all.ToDictionary(f => f.Key, f => nameCount[f.Name] == 1
+                                                     ? f.Name
+                                                     : $"{f.Name} [{f.Key[(f.Name.Length + 1)..]}]");
     }
 
     private static string EntryKey(TraceGraph g, EntryPoint e) => $"{e.Group} · {e.Label} ({g.Nodes[e.NodeId].Name})";
@@ -149,7 +155,8 @@ public static class SnapshotComparer
     private static HashSet<(string From, string To)> Calls(TraceGraph g, Dictionary<string, FunctionRef> functions)
     {
         var keyOf = functions.Values.ToDictionary(f => f.NodeId!, f => f.Key);
-        string Key(string id) => keyOf.TryGetValue(id, out var k) ? k : g.Nodes.TryGetValue(id, out var n) ? "ext:" + n.Name : id;
+        string Key(string id) =>
+            keyOf.TryGetValue(id, out var k) ? k : g.Nodes.TryGetValue(id, out var n) ? "ext:" + n.Name : id;
         return g.Edges.Select(e => (Key(e.From), Key(e.To))).ToHashSet();
     }
 
@@ -175,7 +182,8 @@ public static class SnapshotComparer
 
     // 기준과 본문이 다른가. 지문 방식이 같으면 지문으로(공백·주석만 바뀐 것은 같음), 아니면 정규화한 코드로.
     public static bool BodyChanged(TraceGraph baseline, TraceNode before, TraceGraph current, TraceNode after) =>
-        baseline.FingerprintVersion == current.FingerprintVersion && before.BodyHash.Length > 0 && after.BodyHash.Length > 0
+        baseline.FingerprintVersion == current.FingerprintVersion && before.BodyHash.Length > 0 &&
+        after.BodyHash.Length > 0
             ? before.BodyHash != after.BodyHash
             : CodeFingerprint.Normalize(before.Code) != CodeFingerprint.Normalize(after.Code);
 
@@ -184,7 +192,9 @@ public static class SnapshotComparer
     {
         static string Strip(TraceNode n)
         {
-            var shortName = n.Name.Contains("::") ? n.Name[(n.Name.LastIndexOf("::", StringComparison.Ordinal) + 2)..] : n.Name;
+            var shortName = n.Name.Contains("::")
+                ? n.Name[(n.Name.LastIndexOf("::", StringComparison.Ordinal) + 2)..]
+                : n.Name;
             return CodeFingerprint.Normalize(n.Code).Replace(shortName, "#");
         }
         return a.Code.Length > 0 && Strip(a) == Strip(b);

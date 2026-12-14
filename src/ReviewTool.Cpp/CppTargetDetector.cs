@@ -74,7 +74,8 @@ public static partial class CppTargetDetector
             else
             {
                 config.Cpp.ExtraIncludeDirs = GuessIncludeDirs(root);
-                notes.Add("프로젝트 파일이 없어 include 경로를 추측했습니다(헤더가 있는 src/include 폴더). 해석이 틀리면 cpp.extraIncludeDirs 를 고치세요.");
+                notes.Add(
+                    "프로젝트 파일이 없어 include 경로를 추측했습니다(헤더가 있는 src/include 폴더). 해석이 틀리면 cpp.extraIncludeDirs 를 고치세요.");
             }
         }
 
@@ -109,7 +110,8 @@ public static partial class CppTargetDetector
             var found = all.Where(f => ReferenceEquals(f.Rule, rules[i])).ToList();
             var samples = found.Select(f => f.ClassName is null ? f.Method : $"{f.ClassName}::{f.Method}")
                 .Distinct().Take(4).ToList();
-            detected.Add(new DetectedPreset(Presets[i], found.Select(f => (f.ClassName, f.Method)).Distinct().Count(), samples));
+            detected.Add(
+                new DetectedPreset(Presets[i], found.Select(f => (f.ClassName, f.Method)).Distinct().Count(), samples));
         }
         var specific = detected.Take(3).Where(d => d.Matches > 0).ToList();
         var chosen = specific.Count > 0 ? specific : detected.Skip(3).Take(1).Where(d => d.Matches > 0).ToList();
@@ -133,7 +135,8 @@ public static partial class CppTargetDetector
         relativePath.Split('/').Any(p => ThirdPartyNames.Contains(p.ToLowerInvariant()));
 
     // CMake 가 만든 VS 솔루션(build/vs/*.vcxproj)은 원본 프로젝트가 아니다. 이걸 잡으면 분석 범위가 build/** 가 된다.
-    private static readonly string[] BuildOutputNames = ["build", "out", "bin", "obj", "cmake-build-debug", "cmake-build-release"];
+    private static readonly string[] BuildOutputNames =
+        ["build", "out", "bin", "obj", "cmake-build-debug", "cmake-build-release"];
 
     private static bool IsBuildOutput(string relativePath) =>
         relativePath.Split('/').SkipLast(1).Any(p => BuildOutputNames.Contains(p.ToLowerInvariant()));

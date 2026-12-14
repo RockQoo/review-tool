@@ -12,7 +12,7 @@ public sealed class EditorLauncher(ILogger<EditorLauncher> logger)
 
     public IReadOnlyList<Editor> Available => editors_ ??= Detect();
 
-    public string? Open(string editorId, string file, int line)
+    public string? Open(string editorId, string file, Int32 line)
     {
         var editor = Available.FirstOrDefault(e => e.Id == editorId) ?? (Available.Count > 0 ? Available[0] : null);
         if (editor is null)
@@ -58,7 +58,8 @@ public sealed class EditorLauncher(ILogger<EditorLauncher> logger)
     {
         foreach (var key in psi.Environment.Keys.ToList())
         {
-            if (key.StartsWith("ELECTRON_", StringComparison.OrdinalIgnoreCase) || key.StartsWith("VSCODE_", StringComparison.OrdinalIgnoreCase))
+            if (key.StartsWith("ELECTRON_", StringComparison.OrdinalIgnoreCase) ||
+                key.StartsWith("VSCODE_", StringComparison.OrdinalIgnoreCase))
             {
                 psi.Environment.Remove(key);
             }
@@ -74,7 +75,8 @@ public sealed class EditorLauncher(ILogger<EditorLauncher> logger)
                                        @"Microsoft Visual Studio\Installer\vswhere.exe");
             if (File.Exists(vswhere))
             {
-                var devenv = RunFirstLine(vswhere, "-latest", "-prerelease", "-products", "*", "-property", "productPath");
+                var devenv =
+                    RunFirstLine(vswhere, "-latest", "-prerelease", "-products", "*", "-property", "productPath");
                 if (devenv.EndsWith("devenv.exe", StringComparison.OrdinalIgnoreCase) && File.Exists(devenv))
                 {
                     list.Add(new Editor("vs", "Visual Studio", devenv));
@@ -100,7 +102,8 @@ public sealed class EditorLauncher(ILogger<EditorLauncher> logger)
 
     private static string RunFirstLine(string exe, params string[] args)
     {
-        var psi = new ProcessStartInfo(exe) { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true };
+        var psi =
+            new ProcessStartInfo(exe) { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true };
         foreach (var a in args)
         {
             psi.ArgumentList.Add(a);

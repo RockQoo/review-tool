@@ -21,7 +21,9 @@ internal static class WebAssets
         }
         var hash = Convert.ToHexString(SHA256.HashData(zip))[..16].ToLowerInvariant();
         zip.Position = 0;
-        var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "review-tool", "web");
+        var root =
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "review-tool",
+                         "web");
         var dir = Path.Combine(root, hash);
         var done = Path.Combine(dir, ".done");
         if (!File.Exists(done))
@@ -40,7 +42,8 @@ internal static class WebAssets
             }
             catch (IOException) when (File.Exists(done))
             {
-                Directory.Delete(temp, recursive: true);   // 다른 프로세스가 먼저 풀었다
+                // 다른 프로세스가 먼저 풀었다
+                Directory.Delete(temp, recursive: true);
             }
         }
         var manifest = Directory.GetFiles(dir, "*.staticwebassets.endpoints.json");

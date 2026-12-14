@@ -3,9 +3,10 @@ namespace ReviewTool.Core;
 // "이 함수를 바꾸면 어떤 진입점(패킷)이 영향을 받나": 호출자를 거슬러 올라가 닿는 진입점과, 각각의 대표 경로 하나.
 public static class ImpactAnalyzer
 {
-    public sealed record ImpactedEntry(EntryPoint Entry, IReadOnlyList<string> Path);   // Path: 진입점 → … → 대상
+    // Path: 진입점 → … → 대상
+    public sealed record ImpactedEntry(EntryPoint Entry, IReadOnlyList<string> Path);
 
-    public sealed record ImpactResult(string TargetId, IReadOnlyList<ImpactedEntry> Entries, int CallerCount);
+    public sealed record ImpactResult(string TargetId, IReadOnlyList<ImpactedEntry> Entries, Int32 CallerCount);
 
     // 증명하지 못하는 것. 결과와 함께 항상 보여 준다(빈 목록을 "안전"으로 읽지 않게).
     public static readonly string[] Limits =
@@ -35,7 +36,7 @@ public static class ImpactAnalyzer
             if (entryByNode.TryGetValue(id, out var entry))
             {
                 var path = new List<string>();
-                for (string? cur = id; cur is not null; cur = next[cur])
+                for (var cur = id; cur is not null; cur = next[cur])
                 {
                     path.Add(cur);
                 }

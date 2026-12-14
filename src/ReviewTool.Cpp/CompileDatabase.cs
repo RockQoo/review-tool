@@ -12,7 +12,8 @@ public sealed record CompileEntry(string Directory, string File, IReadOnlyList<s
 
 public static partial class CompileDatabase
 {
-    public static List<CompileEntry> Build(TargetConfig config, Func<string, bool> sourceFilter, List<string> diagnostics)
+    public static List<CompileEntry> Build(TargetConfig config, Func<string, bool> sourceFilter,
+                                           List<string> diagnostics)
     {
         var entries = config.Cpp.CompileFrom.Equals("vcxproj", StringComparison.OrdinalIgnoreCase)
             ? FromVcxproj(config, sourceFilter, diagnostics)
@@ -24,7 +25,8 @@ public static partial class CompileDatabase
             return entries;
         }
         // "clang++ -xc++ -std=..." 바로 뒤에 시스템 헤더 옵션을 끼운다
-        return entries.Select(e => e with { Arguments = [.. e.Arguments.Take(3), .. system, .. e.Arguments.Skip(3)] }).ToList();
+        return entries.Select(e => e with { Arguments = [.. e.Arguments.Take(3), .. system, .. e.Arguments.Skip(3)] })
+                   .ToList();
     }
 
     private static List<string> SystemArguments(TargetConfig config, List<string> diagnostics)
@@ -78,12 +80,14 @@ public static partial class CompileDatabase
         foreach (var file in EnumerateSources(config.Root, sourceFilter, config.Exclude))
         {
             result.Add(new CompileEntry(config.Root, file,
-                MakeArguments(config, config.Cpp.Standard, config.Cpp.ExtraIncludeDirs, config.Cpp.ExtraDefines, file)));
+                MakeArguments(config, config.Cpp.Standard, config.Cpp.ExtraIncludeDirs, config.Cpp.ExtraDefines,
+                              file)));
         }
         return result;
     }
 
-    private static List<CompileEntry> FromVcxproj(TargetConfig config, Func<string, bool> sourceFilter, List<string> diagnostics)
+    private static List<CompileEntry> FromVcxproj(TargetConfig config, Func<string, bool> sourceFilter,
+                                                  List<string> diagnostics)
     {
         var result = new List<CompileEntry>();
         var projects = SourceFiles.Enumerate(config.Root, IsVcxproj, config.Exclude).ToList();
@@ -97,7 +101,9 @@ public static partial class CompileDatabase
         {
             var project = VcxprojInfo.Read(projectPath, config, diagnostics);
             var std = project.Standard ?? config.Cpp.Standard;
-            var includes = project.IncludeDirs.Concat(config.Cpp.ExtraIncludeDirs.Select(d => Path.GetFullPath(d, config.Root))).ToList();
+            var includes =
+                project.IncludeDirs.Concat(config.Cpp.ExtraIncludeDirs.Select(d => Path.GetFullPath(d, config.Root)))
+                    .ToList();
             var defines = project.Defines.Concat(config.Cpp.ExtraDefines).Distinct().ToList();
             foreach (var file in project.Sources)
             {
@@ -133,7 +139,8 @@ public static partial class CompileDatabase
     public static IEnumerable<string> EnumerateSources(string root, Func<string, bool> sourceFilter,
                                                        IReadOnlyList<string>? exclude = null)
     {
-        foreach (var file in SourceFiles.Enumerate(root, f => f.EndsWith(".cpp", StringComparison.OrdinalIgnoreCase), exclude))
+        foreach (var file in SourceFiles.Enumerate(root, f => f.EndsWith(".cpp", StringComparison.OrdinalIgnoreCase),
+                                                   exclude))
         {
             if (sourceFilter(Path.GetRelativePath(root, file).Replace('\\', '/')))
             {
@@ -158,7 +165,7 @@ public static partial class CompileDatabase
         {
             var info = new VcxprojInfo();
             var doc = XDocument.Load(projectPath);
-            XNamespace ns = doc.Root!.Name.Namespace;
+            var ns = doc.Root!.Name.Namespace;
             var projectDir = Path.GetDirectoryName(projectPath)! + Path.DirectorySeparatorChar;
             var macros = BuildMacros(projectPath, projectDir, config);
 
@@ -211,7 +218,8 @@ public static partial class CompileDatabase
             (value ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .Where(v => !v.StartsWith("%(", StringComparison.Ordinal));
 
-        private static Dictionary<string, string> BuildMacros(string projectPath, string projectDir, TargetConfig config)
+        private static Dictionary<string, string> BuildMacros(string projectPath, string projectDir,
+                                                              TargetConfig config)
         {
             var macros = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
@@ -229,7 +237,8 @@ public static partial class CompileDatabase
                     ReadPropsMacros(props, macros);
                     break;
                 }
-                if (string.Equals(dir.FullName.TrimEnd('\\', '/'), config.Root.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(dir.FullName.TrimEnd('\\', '/'), config.Root.TrimEnd('\\', '/'),
+                                  StringComparison.OrdinalIgnoreCase))
                 {
                     break;
                 }

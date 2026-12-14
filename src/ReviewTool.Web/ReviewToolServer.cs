@@ -8,7 +8,8 @@ namespace ReviewTool.Web;
 public static class ReviewToolServer
 {
     // port 0 이면 빈 포트를 고른다(데스크톱). 주소는 항상 루프백(127.0.0.1)이다. 바꾸는 옵션은 두지 않는다.
-    public static WebApplication Build(string[] args, int? port = null, string? root = null, string? contentRoot = null,
+    public static WebApplication Build(string[] args, Int32? port = null, string? root = null,
+                                       string? contentRoot = null,
                                        string? staticAssetsManifest = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions

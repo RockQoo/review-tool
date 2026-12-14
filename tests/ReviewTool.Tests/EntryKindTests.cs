@@ -41,7 +41,8 @@ public class EntryKindTests
         var rule = new EntryPointRule { Name = "r", Pattern = "x" };
         var plain = new TargetConfig { Name = "t", Root = "C:/x", EntryPoints = [rule] };
         // 점검 규칙(checks)에도 kind 키가 있으므로 진입점 규칙만 본다
-        var saved = System.Text.Json.JsonSerializer.SerializeToNode(plain, TargetConfig.JsonOptions)!["entryPoints"]![0]!.AsObject();
+        var saved = System.Text.Json.JsonSerializer
+            .SerializeToNode(plain, TargetConfig.JsonOptions)!["entryPoints"]![0]!.AsObject();
 
         Assert.False(saved.ContainsKey("macro"));
         Assert.False(saved.ContainsKey("kind"));
@@ -72,7 +73,9 @@ public class EntryKindTests
         var data = Directory.CreateTempSubdirectory("rt-kind-cs-data").FullName;
         try
         {
-            File.WriteAllText(Path.Combine(root, "App.csproj"), """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>""");
+            File.WriteAllText(Path.Combine(root, "App.csproj"),
+                """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup>""" +
+                """<TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>""");
             File.WriteAllText(Path.Combine(root, "Zone.cs"), """
                 public enum EMsg { Tick }
                 public class Lane { public void Regist(EMsg m, System.Action a) { } }
@@ -83,10 +86,21 @@ public class EntryKindTests
                     public void HandleTick() { }
                 }
                 """);
-            var handle = CSharpTargetDetector.Presets.Single(p => p.Name.StartsWith("Handle", StringComparison.Ordinal)).ToRule();
-            var config = new TargetConfig { Name = "k", Root = root, Language = "csharp", EntryPoints = [handle], Channels = [Lane] };
+            var handle =
+                CSharpTargetDetector.Presets.Single(p => p.Name.StartsWith("Handle", StringComparison.Ordinal))
+                    .ToRule();
+            var config = new TargetConfig
+            {
+                Name = "k",
+                Root = root,
+                Language = "csharp",
+                EntryPoints = [handle],
+                Channels = [Lane]
+            };
 
-            var graph = await new CSharpTraceAnalyzer().AnalyzeAsync(config, new WorkPaths(data, "k"), null, CancellationToken.None);
+            var graph =
+                await new CSharpTraceAnalyzer().AnalyzeAsync(config, new WorkPaths(data, "k"), null,
+                                                             CancellationToken.None);
 
             var entry = Assert.Single(graph.EntryPoints);
             Assert.Equal(EntryKind.Message, EntryKind.Of(entry));
@@ -133,17 +147,27 @@ public class EntryKindTests
                 {
                 }
                 """);
-            var handle = CppTargetDetector.Presets.Single(p => p.Name.StartsWith("Handle", StringComparison.Ordinal)).ToRule();
+            var handle =
+                CppTargetDetector.Presets.Single(p => p.Name.StartsWith("Handle", StringComparison.Ordinal)).ToRule();
             var config = new TargetConfig
             {
                 Name = "k",
                 Root = root,
                 EntryPoints = [handle],
                 Channels = [Lane],
-                Cpp = new CppOptions { Clangd = clangd, CompileFrom = "flags", Standard = "c++20", DetectMsvc = false, IndexTimeoutSeconds = 120 },
+                Cpp = new CppOptions
+                {
+                    Clangd = clangd,
+                    CompileFrom = "flags",
+                    Standard = "c++20",
+                    DetectMsvc = false,
+                    IndexTimeoutSeconds = 120
+                },
             };
 
-            var graph = await new CppTraceAnalyzer().AnalyzeAsync(config, new WorkPaths(data, "k"), null, CancellationToken.None);
+            var graph =
+                await new CppTraceAnalyzer().AnalyzeAsync(config, new WorkPaths(data, "k"), null,
+                                                          CancellationToken.None);
 
             var entry = Assert.Single(graph.EntryPoints);
             Assert.Equal(EntryKind.Message, EntryKind.Of(entry));

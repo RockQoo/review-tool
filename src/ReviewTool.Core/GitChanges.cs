@@ -9,9 +9,10 @@ namespace ReviewTool.Core;
 public static partial class GitChanges
 {
     // File: 분석 폴더 기준 상대 경로('/'). DeletionOnly: 지우기만 한 자리(Start = 지운 줄 바로 뒤 줄)
-    public sealed record Hunk(string File, int Start, int End, bool DeletionOnly)
+    public sealed record Hunk(string File, Int32 Start, Int32 End, bool DeletionOnly)
     {
-        public string Where => DeletionOnly ? $"{File}:{Start} (지운 줄)" : Start == End ? $"{File}:{Start}" : $"{File}:{Start}-{End}";
+        public string Where =>
+            DeletionOnly ? $"{File}:{Start} (지운 줄)" : Start == End ? $"{File}:{Start}" : $"{File}:{Start}-{End}";
     }
 
     public sealed record Result(string? Error, IReadOnlyList<Hunk> Hunks, IReadOnlyList<string> Untracked);
@@ -20,7 +21,8 @@ public static partial class GitChanges
 
     public sealed record Unmatched(Hunk Hunk, string Reason);
 
-    public sealed record Map(IReadOnlyList<Matched> Hits, IReadOnlyList<Unmatched> Misses, IReadOnlyList<string> Untracked);
+    public sealed record Map(IReadOnlyList<Matched> Hits, IReadOnlyList<Unmatched> Misses,
+                             IReadOnlyList<string> Untracked);
 
     public static readonly string[] Limits =
     [
@@ -30,7 +32,7 @@ public static partial class GitChanges
     ];
 
     // run: 테스트에서 바꿔 끼우는 git 실행기(작업 폴더, 인자) → (종료 코드, 표준 출력, 표준 오류)
-    public static Result Read(string root, Func<string, string[], (int Code, string Out, string Err)>? run = null)
+    public static Result Read(string root, Func<string, string[], (Int32 Code, string Out, string Err)>? run = null)
     {
         run ??= RunGit;
         var check = run(root, ["rev-parse", "--verify", "HEAD"]);
@@ -65,12 +67,15 @@ public static partial class GitChanges
             }
             else if (line.StartsWith("+++ ", StringComparison.Ordinal))
             {
-                file = PathOf(line[4..]) ?? oldFile;   // 지운 파일은 +++ /dev/null
+                // 지운 파일은 +++ /dev/null
+                file = PathOf(line[4..]) ?? oldFile;
             }
             else if (file is not null && HunkHeader().Match(line) is { Success: true } m)
             {
-                var start = int.Parse(m.Groups["start"].Value, CultureInfo.InvariantCulture);
-                var count = m.Groups["count"].Success ? int.Parse(m.Groups["count"].Value, CultureInfo.InvariantCulture) : 1;
+                var start = Int32.Parse(m.Groups["start"].Value, CultureInfo.InvariantCulture);
+                var count = m.Groups["count"].Success
+                    ? Int32.Parse(m.Groups["count"].Value, CultureInfo.InvariantCulture)
+                    : 1;
                 hunks.Add(count == 0
                     ? new Hunk(file, Math.Max(1, start + 1), Math.Max(1, start + 1), true)
                     : new Hunk(file, start, start + count - 1, false));
@@ -82,7 +87,8 @@ public static partial class GitChanges
     // 바뀐 줄 ↔ 함수 본문 범위(분석 범위 안 함수만)
     public static Map Build(TraceGraph graph, Result changes)
     {
-        var functions = graph.Nodes.Values.Where(n => n.Kind != NodeKind.External && n.File.Length > 0 && n.StartLine > 0)
+        var functions = graph.Nodes.Values.Where(n => n.Kind != NodeKind.External && n.File.Length > 0 &&
+                                                 n.StartLine > 0)
             .GroupBy(n => Norm(n.File)).ToDictionary(g => g.Key, g => g.ToList());
         var inputs = graph.Inputs.Select(i => Norm(i.File)).ToHashSet();
         var hits = new List<Matched>();
@@ -118,9 +124,12 @@ public static partial class GitChanges
         }
         if (s.StartsWith('"') && s.EndsWith('"') && s.Length >= 2)
         {
-            s = s[1..^1];   // 따옴표 친 경로(공백 등). 이스케이프는 단순 경로만 다룬다
+            // 따옴표 친 경로(공백 등). 이스케이프는 단순 경로만 다룬다
+            s = s[1..^1];
         }
-        return s.StartsWith("a/", StringComparison.Ordinal) || s.StartsWith("b/", StringComparison.Ordinal) ? s[2..] : s;
+        return s.StartsWith("a/", StringComparison.Ordinal) || s.StartsWith("b/", StringComparison.Ordinal)
+            ? s[2..]
+            : s;
     }
 
     private static string FirstLine(string s) => s.Split('\n').FirstOrDefault()?.Trim() ?? "";
@@ -128,16 +137,21 @@ public static partial class GitChanges
     [GeneratedRegex(@"^@@ -\d+(?:,\d+)? \+(?<start>\d+)(?:,(?<count>\d+))? @@")]
     private static partial Regex HunkHeader();
 
-    private static (int, string, string) RunGit(string root, string[] args)
+    private static (Int32, string, string) RunGit(string root, string[] args)
     {
         var psi = new ProcessStartInfo("git")
         {
-            RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true,
-            StandardOutputEncoding = System.Text.Encoding.UTF8, StandardErrorEncoding = System.Text.Encoding.UTF8,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            StandardOutputEncoding = System.Text.Encoding.UTF8,
+            StandardErrorEncoding = System.Text.Encoding.UTF8,
         };
         psi.ArgumentList.Add("--no-optional-locks");
         psi.ArgumentList.Add("-c");
-        psi.ArgumentList.Add("core.quotepath=false");   // 한글 경로를 \353... 로 바꾸지 않게
+        // 한글 경로를 \353... 로 바꾸지 않게
+        psi.ArgumentList.Add("core.quotepath=false");
         psi.ArgumentList.Add("-C");
         psi.ArgumentList.Add(root);
         foreach (var a in args)

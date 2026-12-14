@@ -24,13 +24,15 @@ public sealed class CheckRule
     public string Scope { get; set; } = "block";
     public string Forbid { get; set; } = "";
     public List<string> ForbidTags { get; set; } = [];
-    public int Depth { get; set; } = 2;
+    public Int32 Depth { get; set; } = 2;
 
     // requireWithin
     public string Subject { get; set; } = "";
     public string Within { get; set; } = "";
-    public string WithinEntry { get; set; } = "";       // 진입점 표시 이름·묶음·찾은 규칙 이름에 건다
-    public List<string> WithinEdges { get; set; } = []; // 이 연결(Message, Registration)을 지나면 안으로 들어간 것
+    // 진입점 표시 이름·묶음·찾은 규칙 이름에 건다
+    public string WithinEntry { get; set; } = "";
+    // 이 연결(Message, Registration)을 지나면 안으로 들어간 것
+    public List<string> WithinEdges { get; set; } = [];
 
     // order
     public string First { get; set; } = "";
@@ -48,9 +50,11 @@ public sealed class CheckRule
             Name = "락 안에서 I/O", Kind = Checks.ForbidInScope,
             Description = "뮤텍스를 잡은 채 네트워크·파일·DB·대기를 하면 다른 스레드가 그만큼 멈춥니다.",
             // m.lock(); 은 문장 맨 앞일 때만(if (auto s = weak.lock()) 같은 weak_ptr 는 잠금이 아니다). C# 은 lock (x) { } 문.
-            ScopeOpen = @"\b(?:std::)?(?:lock_guard|unique_lock|scoped_lock|shared_lock)\b|^\s*(?:[\w\[\]]+(?:\.|->))+lock\s*\(\s*\)\s*;|^\s*lock\s*\(",
+            ScopeOpen = @"\b(?:std::)?(?:lock_guard|unique_lock|scoped_lock|shared_lock)\b" +
+                @"|^\s*(?:[\w\[\]]+(?:\.|->))+lock\s*\(\s*\)\s*;|^\s*lock\s*\(",
             ScopeClose = @"\.unlock\s*\(\s*\)",
-            Forbid = @"(?i)(^|::)(send\w*|async_\w+|write\w*|read\w*|recv\w*|query\w*|execute\w*|connect\w*|flush\w*|fopen|fwrite|fread|fprintf|sleep\w*|wait\w*)$",
+            Forbid = @"(?i)(^|::)(send\w*|async_\w+|write\w*|read\w*|recv\w*|query\w*|execute\w*" +
+                @"|connect\w*|flush\w*|fopen|fwrite|fread|fprintf|sleep\w*|wait\w*)$",
             ForbidTags = ["DB", "네트워크"],
         },
         new()
@@ -108,19 +112,20 @@ public static class Checks
     public const string Order = "order";
     public const string Dependency = "dependency";
 
-    public const int MaxFindingsPerRule = 200;
+    public const Int32 MaxFindingsPerRule = 200;
 
     public sealed record Evidence(SourceRef Site, string Text, string Note);
 
     // Path: 가장 가까운 진입점 → … → 문제 함수(찾지 못하면 그 함수 하나). 화면은 이것을 코드 스택으로 연다.
     // Entries: 이 지적에 닿는 진입점 함수 id 전부(진입점으로 거를 때 쓴다). 비어 있으면 진입점과 무관(#include 등).
-    public sealed record Finding(string Rule, string Kind, Certainty Certainty, string Why, string Title, string Message,
-                                 string NodeId, SourceRef Site, IReadOnlyList<Evidence> Evidence, IReadOnlyList<string> Path)
+    public sealed record Finding(string Rule, string Kind, Certainty Certainty, string Why, string Title,
+                                 string Message, string NodeId, SourceRef Site, IReadOnlyList<Evidence> Evidence,
+                                 IReadOnlyList<string> Path)
     {
         public IReadOnlyList<string> Entries { get; init; } = [];
     }
 
-    public sealed record RuleRun(CheckRule Rule, RuleState State, string Note, int Count, bool Cut);
+    public sealed record RuleRun(CheckRule Rule, RuleState State, string Note, Int32 Count, bool Cut);
 
     public sealed record Report(IReadOnlyList<RuleRun> Runs, IReadOnlyList<Finding> Findings);
 
@@ -157,16 +162,20 @@ public static class Checks
             try
             {
                 var path = Path.GetFullPath(Path.Combine(full, relative));
-                return path.StartsWith(full, StringComparison.OrdinalIgnoreCase) && File.Exists(path) ? File.ReadAllLines(path) : null;
+                return path.StartsWith(full, StringComparison.OrdinalIgnoreCase) && File.Exists(path)
+                    ? File.ReadAllLines(path)
+                    : null;
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or
+                                       NotSupportedException)
             {
                 return null;
             }
         };
     }
 
-    public static Report Run(IReadOnlyList<CheckRule> rules, TraceGraph graph, TraceIndex index, Func<string, string[]?> readLines)
+    public static Report Run(IReadOnlyList<CheckRule> rules, TraceGraph graph, TraceIndex index,
+                             Func<string, string[]?> readLines)
     {
         var context = new Context(graph, index, readLines);
         var runs = new List<RuleRun>();
@@ -186,12 +195,15 @@ public static class Checks
                     RequireWithin => RunRequireWithin(rule, context),
                     Order => RunOrder(rule, context),
                     Dependency => RunDependency(rule, context),
-                    _ => throw new RuleError($"모르는 종류(kind): \"{rule.Kind}\". {ForbidInScope}·{RequireWithin}·{Order}·{Dependency} 중 하나입니다."),
+                    _ => throw new RuleError($"모르는 종류(kind): \"{rule.Kind}\". " +
+                        $"{ForbidInScope}·{RequireWithin}·{Order}·{Dependency} 중 하나입니다."),
                 };
                 var cut = found.Count > MaxFindingsPerRule;
                 // 진입점을 따로 정하지 않은 지적은 그 함수까지 닿는 진입점 전부(대표 경로 하나만으로 거르지 않게)
                 findings.AddRange(found.Take(MaxFindingsPerRule).Select(f =>
-                    f.Entries.Count > 0 || f.NodeId.Length == 0 ? f : f with { Entries = context.EntriesReaching(f.NodeId) }));
+                    f.Entries.Count > 0 || f.NodeId.Length == 0
+                        ? f
+                        : f with { Entries = context.EntriesReaching(f.NodeId) }));
                 runs.Add(new RuleRun(rule, RuleState.Ran, note, Math.Min(found.Count, MaxFindingsPerRule), cut));
             }
             catch (Exception ex) when (ex is RuleError or ArgumentException or RegexMatchTimeoutException)
@@ -360,17 +372,18 @@ public static class Checks
         }
     }
 
-    private static string LineText(TraceNode node, int line)
+    private static string LineText(TraceNode node, Int32 line)
     {
         var lines = node.Code.Split('\n');
         var i = line - node.StartLine;
         return i >= 0 && i < lines.Length ? lines[i].Trim() : "";
     }
 
-    private static Certainty Worst(Certainty a, Certainty b) => (Certainty)Math.Max((int)a, (int)b);
+    private static Certainty Worst(Certainty a, Certainty b) => (Certainty)Math.Max((Int32)a, (Int32)b);
 
     private static IEnumerable<TraceNode> CodeNodes(TraceGraph g) =>
-        g.Nodes.Values.Where(n => n.Kind != NodeKind.External && n.Code.Length > 0).OrderBy(n => n.File, StringComparer.Ordinal).ThenBy(n => n.StartLine);
+        g.Nodes.Values.Where(n => n.Kind != NodeKind.External && n.Code.Length > 0)
+            .OrderBy(n => n.File, StringComparer.Ordinal).ThenBy(n => n.StartLine);
 
     // ---- 범위 안 금지 ----
 
@@ -399,8 +412,10 @@ public static class Checks
                 scopes++;
                 // 범위는 (줄, 열)로 잰다: 같은 줄에서 잠그기 전·푼 뒤의 호출은 빼야 한다. 열은 0부터(LSP 와 같음).
                 var begin = (i, statement ? m.Index : m.Index + m.Length);
-                var (end, reachedEnd) = statement ? StatementEnd(lines, i, m.Index) : BlockEnd(lines, i, m.Index + m.Length, close);
-                bool Inside(int line, int column)
+                var (end, reachedEnd) = statement
+                    ? StatementEnd(lines, i, m.Index)
+                    : BlockEnd(lines, i, m.Index + m.Length, close);
+                bool Inside(Int32 line, Int32 column)
                 {
                     var at = (line - node.StartLine, column);
                     return Compare(at, begin) >= 0 && Compare(at, end) < 0;
@@ -423,7 +438,8 @@ public static class Checks
                     {
                         var byName = forbid.IsMatch(callee.Name);
                         evidence.Add(new Evidence(site, LineText(node, site.Line),
-                            $"{TraceQueries.ShortName(callee.Name)} 호출" + (byName ? "" : $" (표시: {string.Join(", ", callee.Tags.Where(tags.Contains))})")));
+                            $"{TraceQueries.ShortName(callee.Name)} 호출" +
+                            (byName ? "" : $" (표시: {string.Join(", ", callee.Tags.Where(tags.Contains))})")));
                         if (!byName || guess)
                         {
                             certainty = Worst(certainty, guess ? Certainty.Low : Certainty.Medium);
@@ -438,7 +454,8 @@ public static class Checks
                     {
                         var last = c.Graph.Nodes[chain[^1]];
                         evidence.Add(new Evidence(site, LineText(node, site.Line),
-                            $"{TraceQueries.ShortName(callee.Name)} 안에서 {chain.Count}단계 아래 {TraceQueries.ShortName(last.Name)}"));
+                            $"{TraceQueries.ShortName(callee.Name)} 안에서 {chain.Count}단계 아래" +
+                            $" {TraceQueries.ShortName(last.Name)}"));
                         certainty = Worst(certainty, guess ? Certainty.Low : Certainty.Medium);
                         if (deepest.Count == 0)
                         {
@@ -446,9 +463,11 @@ public static class Checks
                         }
                     }
                 }
-                foreach (var hit in node.TagLines.Where(t => t.Line - node.StartLine > i && t.Line <= to && t.Tags.Any(tags.Contains)))
+                foreach (var hit in node.TagLines.Where(t => t.Line - node.StartLine > i && t.Line <= to &&
+                                                        t.Tags.Any(tags.Contains)))
                 {
-                    evidence.Add(new Evidence(new SourceRef { File = node.File, Line = hit.Line }, LineText(node, hit.Line),
+                    evidence.Add(
+                        new Evidence(new SourceRef { File = node.File, Line = hit.Line }, LineText(node, hit.Line),
                         $"본문 줄 표시: {string.Join(", ", hit.Tags.Where(tags.Contains))}"));
                     certainty = Worst(certainty, Certainty.Medium);
                 }
@@ -476,18 +495,22 @@ public static class Checks
         return (found, $"잠그는 곳 {scopes}개를 봄");
     }
 
-    private static int Compare((int Line, int Column) a, (int Line, int Column) b) =>
+    private static Int32 Compare((Int32 Line, Int32 Column) a, (Int32 Line, Int32 Column) b) =>
         a.Line != b.Line ? a.Line.CompareTo(b.Line) : a.Column.CompareTo(b.Column);
 
     private enum LockScope
     {
-        Enclosing,   // lock_guard l(m); · m.lock(); — 그 줄이 속한 블록 끝까지
-        Block,       // lock (x) { } · using (...) { } — 뒤따르는 블록 끝까지
-        Statement,   // lock (x) Foo(); — 뒤따르는 문장 하나
+        // lock_guard l(m); · m.lock(); — 그 줄이 속한 블록 끝까지
+        Enclosing,
+        // lock (x) { } · using (...) { } — 뒤따르는 블록 끝까지
+        Block,
+        // lock (x) Foo(); — 뒤따르는 문장 하나
+        Statement,
     }
 
     // 여는 곳(match 끝)부터 중괄호를 세어, 범위가 끝나는 '}' 또는 같은 깊이에서 close 가 걸린 곳(둘 다 범위 밖 첫 위치)
-    private static ((int Line, int Column) End, bool Reached) BlockEnd(string[] lines, int start, int column, Regex close)
+    private static ((Int32 Line, Int32 Column) End, bool Reached) BlockEnd(string[] lines, Int32 start, Int32 column,
+        Regex close)
     {
         var kind = Classify(lines, start, column);
         if (kind == LockScope.Statement)
@@ -516,16 +539,17 @@ public static class Checks
                 }
             }
         }
-        return ((lines.Length - 1, int.MaxValue), false);
+        return ((lines.Length - 1, Int32.MaxValue), false);
     }
 
     // 괄호가 닫혀(깊이 0 이하) 끝난 바로 뒤의 첫 글자로 정한다: '{' 면 블록, ';' 면 둘러싼 블록, 그 밖(이름)이면 문장 하나.
     // 그 전에 ';' 를 만나면 둘러싼 블록. scoped_lock l{m}; 의 '{' 는 괄호가 닫히기 전이라 초기화로 지나간다.
-    private static LockScope Classify(string[] lines, int start, int column)
+    private static LockScope Classify(string[] lines, Int32 start, Int32 column)
     {
         if (column > 0 && column <= lines[start].Length && lines[start][..column].TrimEnd().EndsWith(';'))
         {
-            return LockScope.Enclosing;   // m.lock(); 처럼 여는 곳이 이미 문장 끝
+            // m.lock(); 처럼 여는 곳이 이미 문장 끝
+            return LockScope.Enclosing;
         }
         var paren = 0;
         var closed = false;
@@ -560,7 +584,8 @@ public static class Checks
     }
 
     // 여는 곳 뒤 문장 끝 ';' 까지(최대 8줄)
-    private static ((int Line, int Column) End, bool Reached) StatementEnd(string[] lines, int start, int column)
+    private static ((Int32 Line, Int32 Column) End, bool Reached) StatementEnd(string[] lines, Int32 start,
+        Int32 column)
     {
         for (var i = start; i < lines.Length && i < start + 8; i++)
         {
@@ -569,11 +594,11 @@ public static class Checks
                 return ((i, k + 1), true);
             }
         }
-        return ((Math.Min(lines.Length - 1, start + 7), int.MaxValue), false);
+        return ((Math.Min(lines.Length - 1, start + 7), Int32.MaxValue), false);
     }
 
     // id 아래 depth 단계 안에서 처음 만나는 bad 함수까지의 경로(id 제외)
-    private static List<string>? Below(Context c, string id, int depth, Func<TraceNode, bool> bad)
+    private static List<string>? Below(Context c, string id, Int32 depth, Func<TraceNode, bool> bad)
     {
         var parent = new Dictionary<string, string> { [id] = "" };
         var frontier = new List<string> { id };
@@ -614,7 +639,8 @@ public static class Checks
     private static (List<Finding>, string) RunRequireWithin(CheckRule rule, Context c)
     {
         var subject = Re(rule, "subject", rule.Subject);
-        var within = Re(rule, "within", rule.Within, required: rule.WithinEdges.Count == 0 && string.IsNullOrWhiteSpace(rule.WithinEntry));
+        var within = Re(rule, "within", rule.Within,
+                        required: rule.WithinEdges.Count == 0 && string.IsNullOrWhiteSpace(rule.WithinEntry));
         var withinEntry = Re(rule, "withinEntry", rule.WithinEntry, required: false);
         var edges = rule.WithinEdges.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var g = c.Graph;
@@ -630,7 +656,8 @@ public static class Checks
         foreach (var entry in g.EntryPoints.Where(e => g.Nodes.ContainsKey(e.NodeId)))
         {
             var root = g.Nodes[entry.NodeId];
-            if (within.IsMatch(root.Name) || withinEntry.IsMatch(entry.Label) || withinEntry.IsMatch(entry.Group) || withinEntry.IsMatch(entry.Detector))
+            if (within.IsMatch(root.Name) || withinEntry.IsMatch(entry.Label) || withinEntry.IsMatch(entry.Group) ||
+                withinEntry.IsMatch(entry.Detector))
             {
                 skipped++;
                 continue;
@@ -657,8 +684,10 @@ public static class Checks
                             path.Add(cur);
                         }
                         path.Reverse();
-                        (hits.TryGetValue(e.To, out var list) ? list : hits[e.To] = []).Add((entry, path, parent[e.To].Guess));
-                        continue;   // 대상 함수 안쪽은 더 보지 않는다
+                        (hits.TryGetValue(e.To, out var list) ? list : hits[e.To] = [])
+                            .Add((entry, path, parent[e.To].Guess));
+                        // 대상 함수 안쪽은 더 보지 않는다
+                        continue;
                     }
                     if (v.Kind != NodeKind.External)
                     {
@@ -682,20 +711,25 @@ public static class Checks
                 var last = g.Nodes[h.Path[^2]];
                 var l = c.Index.CallLines(last.Id, id).DefaultIfEmpty(last.StartLine).First();
                 return new Evidence(new SourceRef { File = last.File, Line = l }, LineText(last, l),
-                    $"{h.Entry.Label} → … → {TraceQueries.ShortName(last.Name)} ({h.Path.Count - 1}단계{(h.Guess ? ", 추정 연결 포함" : "")})");
+                    $"{h.Entry.Label} → … → {TraceQueries.ShortName(last.Name)}" +
+                    $" ({h.Path.Count - 1}단계{(h.Guess ? ", 추정 연결 포함" : "")})");
             }).ToList();
             found.Add(new Finding(rule.Name, rule.Kind, certainty,
                 best.Guess ? "경로에 추정 연결(등록·메시지)이 끼어 있습니다." : "진입점에서 정적 호출만으로 닿습니다.",
                 $"{TraceQueries.ShortName(node.Name)}: 진입점 {list.Count}개에서 바로 닿음",
-                $"{best.Entry.Label} 에서 {(rule.Within.Length > 0 ? "within 함수" : "안쪽 연결")}을 거치지 않고 {TraceQueries.ShortName(node.Name)} 까지 옵니다.",
-                id, site, evidence, best.Path) { Entries = list.Select(h => h.Entry.NodeId).Distinct().ToList() });
+                $"{best.Entry.Label} 에서 {(rule.Within.Length > 0 ? "within 함수" : "안쪽 연결")}" +
+                $"을 거치지 않고 {TraceQueries.ShortName(node.Name)} 까지 옵니다.",
+                id, site, evidence, best.Path)
+            { Entries = list.Select(h => h.Entry.NodeId).Distinct().ToList() });
         }
-        return (found, $"대상 함수 {subjects}개, 진입점 {g.EntryPoints.Count - skipped}개를 봄" + (skipped > 0 ? $"(안쪽 진입점 {skipped}개 제외)" : ""));
+        return (found, $"대상 함수 {subjects}개, 진입점 {g.EntryPoints.Count - skipped}개를 봄" +
+                (skipped > 0 ? $"(안쪽 진입점 {skipped}개 제외)" : ""));
     }
 
     // ---- 순서 ----
 
-    private sealed record Step(string CalleeId, string CallerId, int Line, int Column, List<string> Path, bool Guess);
+    private sealed record Step(string CalleeId, string CallerId, Int32 Line, Int32 Column, List<string> Path,
+                               bool Guess);
 
     // 진입점에서 소스 순서대로 깊이 우선(흐름 요약과 같은 걸음)
     private static List<Step> Steps(Context c, string rootId)
@@ -769,17 +803,21 @@ public static class Checks
                 "뒤의 것이 실패해도 앞의 것을 되돌리는 호출(unless)을 이 흐름에서 찾지 못했습니다.",
                 sb.CallerId, new SourceRef { File = cb.File, Line = sb.Line },
                 [
-                    new Evidence(new SourceRef { File = ca.File, Line = sa.Line }, LineText(ca, sa.Line), $"먼저: {TraceQueries.ShortName(na.Name)}"),
-                    new Evidence(new SourceRef { File = cb.File, Line = sb.Line }, LineText(cb, sb.Line), $"나중: {TraceQueries.ShortName(nb.Name)}"),
+                    new Evidence(new SourceRef { File = ca.File, Line = sa.Line },
+                                 LineText(ca, sa.Line), $"먼저: {TraceQueries.ShortName(na.Name)}"),
+                    new Evidence(new SourceRef { File = cb.File, Line = sb.Line },
+                                 LineText(cb, sb.Line), $"나중: {TraceQueries.ShortName(nb.Name)}"),
                 ],
-                sb.Path) { Entries = [entry.NodeId] });
+                sb.Path)
+            { Entries = [entry.NodeId] });
         }
         return (found, $"진입점 {g.EntryPoints.Count}개를 봄" + (saved > 0 ? $", 되돌리는 호출이 있어 넘긴 흐름 {saved}개" : ""));
     }
 
     // ---- 의존 금지 ----
 
-    private static readonly Regex IncludeLine = new(@"^\s*#\s*include\s*[<""](?<path>[^>""]+)[>""]", RegexOptions.CultureInvariant);
+    private static readonly Regex IncludeLine =
+        new(@"^\s*#\s*include\s*[<""](?<path>[^>""]+)[>""]", RegexOptions.CultureInvariant);
 
     private static (List<Finding>, string) RunDependency(CheckRule rule, Context c)
     {
@@ -794,8 +832,8 @@ public static class Checks
         var found = new List<Finding>();
 
         foreach (var group in g.Edges.Where(e => g.Nodes.TryGetValue(e.From, out var a) && Cross(a.File) &&
-                                                 g.Nodes.TryGetValue(e.To, out var b) && b.Kind != NodeKind.External && isTo(b.File) &&
-                                                 !c.AddressOnly(e))
+                                                 g.Nodes.TryGetValue(e.To, out var b) && b.Kind != NodeKind.External &&
+                                                 isTo(b.File) && !c.AddressOnly(e))
                      .GroupBy(e => e.From).OrderBy(x => g.Nodes[x.Key].File, StringComparer.Ordinal))
         {
             var from = g.Nodes[group.Key];
@@ -804,8 +842,9 @@ public static class Checks
             {
                 var site = e.CallSites.FirstOrDefault() ?? new SourceRef { File = from.File, Line = from.StartLine };
                 var to = g.Nodes[e.To];
-                return new Evidence(site, LineText(from, site.Line), $"{TraceQueries.ShortName(to.Name)} ({to.File})" +
-                                                                    (TraceQueries.IsGuess(e) ? " · " + TraceQueries.ResolutionText(e.Resolution) : ""));
+                return new Evidence(site, LineText(from, site.Line),
+                    $"{TraceQueries.ShortName(to.Name)} ({to.File})" +
+                    (TraceQueries.IsGuess(e) ? " · " + TraceQueries.ResolutionText(e.Resolution) : ""));
             }).ToList();
             found.Add(new Finding(rule.Name, rule.Kind, guess ? Certainty.Low : Certainty.High,
                 guess ? "추정 연결로만 이어집니다." : "정적 호출입니다.",
@@ -831,7 +870,8 @@ public static class Checks
             for (var i = 0; i < lines.Length; i++)
             {
                 var m = IncludeLine.Match(lines[i]);
-                if (m.Success && IncludeDirective.IsMatch(clean[i]) && resolver.Resolve(m.Groups["path"].Value, file) is { } hit && isTo(hit.File))
+                if (m.Success && IncludeDirective.IsMatch(clean[i]) &&
+                    resolver.Resolve(m.Groups["path"].Value, file) is { } hit && isTo(hit.File))
                 {
                     sure &= hit.Unique;
                     evidence.Add(new Evidence(new SourceRef { File = file, Line = i + 1 }, lines[i].Trim(),
@@ -846,8 +886,9 @@ public static class Checks
                     "", evidence[0].Site, evidence.Take(10).ToList(), []));
             }
         }
-        return (found, $"from 파일 {g.Nodes.Values.Where(n => Cross(n.File)).Select(n => n.File).Distinct().Count()}개의 함수와 #include 를 봄" +
-                       (unread > 0 ? $", 읽지 못한 파일 {unread}개" : ""));
+        return (found,
+                $"from 파일 {g.Nodes.Values.Where(n => Cross(n.File)).Select(n => n.File).Distinct().Count()}" +
+                "개의 함수와 #include 를 봄" + (unread > 0 ? $", 읽지 못한 파일 {unread}개" : ""));
     }
 
     private static readonly Regex IncludeDirective = new(@"^\s*#\s*include\b", RegexOptions.CultureInvariant);
@@ -902,17 +943,20 @@ public static class Checks
                 return null;
             }
             var parts = dir.Split('/');
-            int Shared(string f)
+            Int32 Shared(string f)
             {
                 var p = f.Split('/');
                 var n = 0;
-                while (n < parts.Length && n < p.Length - 1 && string.Equals(parts[n], p[n], StringComparison.OrdinalIgnoreCase))
+                while (n < parts.Length && n < p.Length - 1 &&
+                       string.Equals(parts[n], p[n], StringComparison.OrdinalIgnoreCase))
                 {
                     n++;
                 }
                 return n;
             }
-            var best = candidates.OrderByDescending(Shared).ThenBy(f => f.Length).ThenBy(f => f, StringComparer.Ordinal).First();
+            var best =
+                candidates.OrderByDescending(Shared).ThenBy(f => f.Length).ThenBy(f => f, StringComparer.Ordinal)
+                    .First();
             return (best, candidates.Count == 1);
         }
     }
@@ -947,10 +991,16 @@ public static class Checks
         foreach (var r in report.Runs)
         {
             sb.Append("| ").Append(r.Rule.Name).Append(" | ").Append(KindText(r.Rule.Kind)).Append(" | ")
-              .Append(r.State switch { RuleState.Off => "꺼짐", RuleState.Error => "오류: " + r.Note.Replace('|', '/'), _ => r.Note })
+              .Append(r.State switch
+              {
+                  RuleState.Off => "꺼짐",
+                  RuleState.Error => "오류: " + r.Note.Replace('|', '/'),
+                  _ => r.Note
+              })
               .Append(" | ").Append(r.State == RuleState.Ran ? r.Count + (r.Cut ? "+" : "") : "-").Append(" |\n");
         }
-        foreach (var group in report.Findings.Where(f => atLeast is null || f.Certainty <= atLeast).GroupBy(f => f.Rule))
+        foreach (var group in report.Findings.Where(f => atLeast is null || f.Certainty <= atLeast)
+                                  .GroupBy(f => f.Rule))
         {
             sb.Append("\n## ").Append(group.Key).Append('\n');
             foreach (var f in group)

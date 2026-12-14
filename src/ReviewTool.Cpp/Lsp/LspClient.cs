@@ -14,10 +14,10 @@ public sealed class LspClient : IAsyncDisposable
     private readonly Stream input_;
     private readonly Stream output_;
     private readonly SemaphoreSlim writeLock_ = new(1, 1);
-    private readonly ConcurrentDictionary<long, TaskCompletionSource<JsonNode?>> pending_ = new();
+    private readonly ConcurrentDictionary<Int64, TaskCompletionSource<JsonNode?>> pending_ = new();
     private readonly CancellationTokenSource readerCts_ = new();
     private readonly Task readerTask_;
-    private long nextId_;
+    private Int64 nextId_;
 
     // 서버가 보내는 알림($/progress 등). 읽기 스레드에서 불린다.
     public event Action<string, JsonNode?>? Notification;
@@ -83,7 +83,8 @@ public sealed class LspClient : IAsyncDisposable
                 return await tcs.Task;
             }
         }
-        catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested &&
+                                                 !cancellationToken.IsCancellationRequested)
         {
             throw new TimeoutException($"언어 서버 응답 시간 초과: {method}");
         }
@@ -134,7 +135,7 @@ public sealed class LspClient : IAsyncDisposable
                 {
                     break;
                 }
-                var buffer = new byte[length];
+                var buffer = new Byte[length];
                 await output_.ReadExactlyAsync(buffer, token);
                 Dispatch(JsonNode.Parse(buffer));
             }
@@ -154,11 +155,11 @@ public sealed class LspClient : IAsyncDisposable
         }
     }
 
-    private async Task<int> ReadHeaderAsync(CancellationToken token)
+    private async Task<Int32> ReadHeaderAsync(CancellationToken token)
     {
         var length = -1;
         var line = new StringBuilder();
-        var one = new byte[1];
+        var one = new Byte[1];
         while (true)
         {
             var read = await output_.ReadAsync(one, token);
@@ -182,7 +183,7 @@ public sealed class LspClient : IAsyncDisposable
                 const string prefix = "Content-Length:";
                 if (text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
                 {
-                    length = int.Parse(text[prefix.Length..].Trim(), CultureInfo.InvariantCulture);
+                    length = Int32.Parse(text[prefix.Length..].Trim(), CultureInfo.InvariantCulture);
                 }
             }
             else
@@ -204,7 +205,7 @@ public sealed class LspClient : IAsyncDisposable
         if (method is null && hasId)
         {
             // 응답
-            var id = idNode!.GetValue<long>();
+            var id = idNode!.GetValue<Int64>();
             if (pending_.TryGetValue(id, out var tcs))
             {
                 if (obj["error"] is JsonNode error)
