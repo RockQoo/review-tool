@@ -55,8 +55,16 @@ public static class TrailLinks
         {
             return targets;
         }
+        AddImplementationCandidates(result, graph, root, finder, readLines, Add);
+        AddDispatchCandidates(result, graph, parent, clickedLine, Add);
+        return targets;
+    }
 
-        // 가상 함수(선언만 있는 메서드)의 구현 후보(분석기 추정)
+    // 가상 함수(선언만 있는 메서드)의 구현 후보(분석기 추정)
+    private static void AddImplementationCandidates(DefinitionResult result, TraceGraph graph, string root,
+                                                    ISourceSpanFinder finder, Func<string, string[]> readLines,
+                                                    Action<DefinitionTarget> add)
+    {
         foreach (var t in result.Targets.Where(t => !t.IsExternal &&
                                                t.Kind is DefinitionKind.Method or DefinitionKind.Function).ToList())
         {
@@ -67,28 +75,32 @@ public static class TrailLinks
                 {
                     it.Via = "구현 후보(추정)";
                     it.IsGuess = true;
-                    Add(it);
+                    add(it);
                 }
             }
         }
+    }
 
-        // 디스패처·메시지: 누른 줄에서 분석기가 등록 핸들러로 이은 선(추정). 함수를 눌렀을 때만.
-        if (result.Targets.Any(t => t.Kind is DefinitionKind.Method or DefinitionKind.Function) &&
-            GraphNodeOf(graph, parent.Name, parent.Signature, parent.File, parent.StartLine) is { } from)
+    // 디스패처·메시지: 누른 줄에서 분석기가 등록 핸들러로 이은 선(추정). 함수를 눌렀을 때만.
+    private static void AddDispatchCandidates(DefinitionResult result, TraceGraph graph, TrailNode parent,
+                                              Int32 clickedLine, Action<DefinitionTarget> add)
+    {
+        if (!result.Targets.Any(t => t.Kind is DefinitionKind.Method or DefinitionKind.Function) ||
+            GraphNodeOf(graph, parent.Name, parent.Signature, parent.File, parent.StartLine) is not { } from)
         {
-            foreach (var e in graph.Edges.Where(e => e.From == from.Id && TraceQueries.IsGuess(e) &&
-                                                e.CallSites.Any(s => s.Line == clickedLine)))
+            return;
+        }
+        foreach (var e in graph.Edges.Where(e => e.From == from.Id && TraceQueries.IsGuess(e) &&
+                                            e.CallSites.Any(s => s.Line == clickedLine)))
+        {
+            if (graph.Nodes.TryGetValue(e.To, out var handler) && handler.Kind != NodeKind.External)
             {
-                if (graph.Nodes.TryGetValue(e.To, out var handler) && handler.Kind != NodeKind.External)
-                {
-                    var t = TrailSource.FromNode(handler);
-                    t.Via = $"{TraceQueries.ResolutionText(e.Resolution)}(추정)";
-                    t.IsGuess = true;
-                    Add(t);
-                }
+                var t = TrailSource.FromNode(handler);
+                t.Via = $"{TraceQueries.ResolutionText(e.Resolution)}(추정)";
+                t.IsGuess = true;
+                add(t);
             }
         }
-        return targets;
     }
 
     // 소스의 파일:줄(이름이 있는 줄)로 정의를 만든다

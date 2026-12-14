@@ -11,86 +11,118 @@ public static partial class MiniMarkdown
 {
     public static string ToHtml(string markdown)
     {
-        var sb = new StringBuilder();
-        var lines = markdown.Replace("\r\n", "\n").Split('\n');
-        var isInCode = false;
-        // "ul" | "ol"
-        string? list = null;
-
-        void CloseList()
+        var writer = new HtmlWriter();
+        foreach (var raw in markdown.Replace("\r\n", "\n").Split('\n'))
         {
-            if (list is not null)
-            {
-                sb.Append("</").Append(list).Append('>');
-                list = null;
-            }
+            writer.AddLine(raw);
         }
+        return writer.Finish();
+    }
 
-        foreach (var raw in lines)
+    // 줄을 차례로 받아 HTML 을 쌓는다. 코드 블록 안인지, 열린 목록 종류를 기억한다.
+    private sealed class HtmlWriter
+    {
+        private readonly StringBuilder _sb = new();
+        private bool _isInCode;
+        // "ul" | "ol"
+        private string? _list;
+
+        public void AddLine(string raw)
         {
             if (raw.TrimStart().StartsWith("```", StringComparison.Ordinal))
             {
                 CloseList();
-                sb.Append(isInCode ? "</code></pre>" : "<pre><code>");
-                isInCode = !isInCode;
-                continue;
+                _sb.Append(_isInCode ? "</code></pre>" : "<pre><code>");
+                _isInCode = !_isInCode;
+                return;
             }
-            if (isInCode)
+            if (_isInCode)
             {
-                sb.Append(WebUtility.HtmlEncode(raw)).Append('\n');
-                continue;
+                _sb.Append(WebUtility.HtmlEncode(raw)).Append('\n');
+                return;
             }
+            AddTextLine(raw);
+        }
+
+        public string Finish()
+        {
+            CloseList();
+            if (_isInCode)
+            {
+                _sb.Append("</code></pre>");
+            }
+            return _sb.ToString();
+        }
+
+        private void AddTextLine(string raw)
+        {
             if (raw.Trim().Length == 0)
             {
                 // 문단 간격은 CSS(p 여백)로
                 CloseList();
-                continue;
+                return;
             }
             if (HorizontalRule().IsMatch(raw))
             {
                 CloseList();
-                sb.Append("<hr>");
-                continue;
+                _sb.Append("<hr>");
+                return;
             }
-
-            var heading = Heading().Match(raw);
-            if (heading.Success)
+            if (TryAddHeading(raw) || TryAddListItem(raw))
             {
-                CloseList();
-                // # → h3 (화면 안 작은 제목)
-                var level = Math.Min(heading.Groups[1].Length + 2, 6);
-                sb.Append("<h").Append(level).Append('>').Append(Inline(heading.Groups[2].Value)).Append("</h")
-                    .Append(level).Append('>');
-                continue;
+                return;
             }
-            var item = ListItem().Match(raw);
-            if (item.Success)
-            {
-                var kind = char.IsDigit(item.Groups[1].Value[0]) ? "ol" : "ul";
-                if (list != kind)
-                {
-                    CloseList();
-                    sb.Append('<').Append(kind).Append('>');
-                    list = kind;
-                }
-                sb.Append("<li>").Append(Inline(item.Groups[2].Value)).Append("</li>");
-                continue;
-            }
-            if (list is not null && raw.StartsWith("  ", StringComparison.Ordinal))
+            if (_list is not null && raw.StartsWith("  ", StringComparison.Ordinal))
             {
                 // 목록 항목에 이어지는 줄
-                sb.Append("<div class=\"cont\">").Append(Inline(raw.Trim())).Append("</div>");
-                continue;
+                _sb.Append("<div class=\"cont\">").Append(Inline(raw.Trim())).Append("</div>");
+                return;
             }
             CloseList();
-            sb.Append("<p>").Append(Inline(raw)).Append("</p>");
+            _sb.Append("<p>").Append(Inline(raw)).Append("</p>");
         }
-        CloseList();
-        if (isInCode)
+
+        private bool TryAddHeading(string raw)
         {
-            sb.Append("</code></pre>");
+            var heading = Heading().Match(raw);
+            if (!heading.Success)
+            {
+                return false;
+            }
+            CloseList();
+            // # → h3 (화면 안 작은 제목)
+            var level = Math.Min(heading.Groups[1].Length + 2, 6);
+            _sb.Append("<h").Append(level).Append('>').Append(Inline(heading.Groups[2].Value)).Append("</h")
+                .Append(level).Append('>');
+            return true;
         }
-        return sb.ToString();
+
+        private bool TryAddListItem(string raw)
+        {
+            var item = ListItem().Match(raw);
+            if (!item.Success)
+            {
+                return false;
+            }
+            var kind = char.IsDigit(item.Groups[1].Value[0]) ? "ol" : "ul";
+            if (_list != kind)
+            {
+                CloseList();
+                _sb.Append('<').Append(kind).Append('>');
+                _list = kind;
+            }
+            _sb.Append("<li>").Append(Inline(item.Groups[2].Value)).Append("</li>");
+            return true;
+        }
+
+        private void CloseList()
+        {
+            if (_list is not null)
+            {
+                _sb.Append("</").Append(_list).Append('>');
+                _list = null;
+            }
+        }
     }
 
     // 이스케이프한 뒤 `코드` 와 **굵게** 만 태그로. 코드 조각은 자리표시로 빼 두고 굵게를 적용해서

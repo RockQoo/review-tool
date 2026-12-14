@@ -32,6 +32,60 @@ public static class SnapshotComparer
 
     public static CompareResult Compare(TraceGraph before, TraceGraph after)
     {
+        var shouldCompareBodies =
+            before.FingerprintVersion == after.FingerprintVersion && before.FingerprintVersion > 0;
+        var warnings = ConditionWarnings(before, after, shouldCompareBodies);
+        var beforeEntries = before.EntryPoints.Select(e => EntryKey(before, e)).ToHashSet();
+        var afterEntries = after.EntryPoints.Select(e => EntryKey(after, e)).ToHashSet();
+        // 시그니처는 양쪽 모두 있을 때만 열쇠에 쓴다. 한쪽이 옛 결과면 전부 "시그니처 변경"으로 보이는 것을 막는다.
+        var shouldUseSignature = shouldCompareBodies && HasSignatures(before) && HasSignatures(after);
+        var beforeFunctions = Functions(before, shouldUseSignature);
+        var afterFunctions = Functions(after, shouldUseSignature);
+        var addedFunctions = afterFunctions.Keys.Except(beforeFunctions.Keys).Select(k => afterFunctions[k]).ToList();
+        var removedFunctions =
+            beforeFunctions.Keys.Except(afterFunctions.Keys).Select(k => beforeFunctions[k]).ToList();
+        var bodyChangedFunctions = BodyChanged(before, after, beforeFunctions, afterFunctions, shouldCompareBodies);
+        var signatureChangedFunctions = PairSignatureChanges(removedFunctions, addedFunctions);
+        var renames = RenameCandidates(before, after, removedFunctions, addedFunctions);
+        var (addedCalls, removedCalls) = CallChanges(before, after, beforeFunctions, afterFunctions);
+
+        return new CompareResult(
+            warnings,
+            afterEntries.Except(beforeEntries).Order().ToList(),
+            beforeEntries.Except(afterEntries).Order().ToList(),
+            addedFunctions.OrderBy(f => f.Name).ToList(),
+            removedFunctions.OrderBy(f => f.Name).ToList(),
+            bodyChangedFunctions,
+            signatureChangedFunctions,
+            renames,
+            addedCalls, removedCalls);
+    }
+
+    private static List<FunctionRef> BodyChanged(TraceGraph before, TraceGraph after,
+                                                 Dictionary<string, FunctionRef> beforeFunctions,
+                                                 Dictionary<string, FunctionRef> afterFunctions,
+                                                 bool shouldCompareBodies) =>
+        beforeFunctions.Keys.Intersect(afterFunctions.Keys)
+            .Where(k => shouldCompareBodies && before.Nodes[beforeFunctions[k].NodeId!].BodyHash.Length > 0 &&
+                        before.Nodes[beforeFunctions[k].NodeId!].BodyHash !=
+                        after.Nodes[afterFunctions[k].NodeId!].BodyHash)
+            .Select(k => afterFunctions[k]).OrderBy(f => f.Name).ToList();
+
+    // 호출은 함수 열쇠(오버로드·파일 구분)로 비교하고, 화면에 낼 때만 읽기 쉬운 이름으로 바꾼다
+    private static (List<(string, string)> Added, List<(string, string)> Removed) CallChanges(
+        TraceGraph before, TraceGraph after, Dictionary<string, FunctionRef> beforeFunctions,
+        Dictionary<string, FunctionRef> afterFunctions)
+    {
+        var beforeCalls = Calls(before, beforeFunctions);
+        var afterCalls = Calls(after, afterFunctions);
+        var displayNames = Display(beforeFunctions.Values.Concat(afterFunctions.Values));
+        return (Readable(displayNames, afterCalls.Except(beforeCalls)),
+                Readable(displayNames, beforeCalls.Except(afterCalls)));
+    }
+
+    // 비교 조건이 달라 차이를 그대로 믿기 어려운 경우
+    private static List<string> ConditionWarnings(TraceGraph before, TraceGraph after, bool shouldCompareBodies)
+    {
         var warnings = new List<string>();
         if (!string.Equals(before.RootDirectory, after.RootDirectory, StringComparison.OrdinalIgnoreCase))
         {
@@ -45,30 +99,17 @@ public static class SnapshotComparer
         {
             warnings.Add($"분석기 버전이 다릅니다({before.AnalyzerVersion} → {after.AnalyzerVersion}).");
         }
-        var shouldCompareBodies =
-            before.FingerprintVersion == after.FingerprintVersion && before.FingerprintVersion > 0;
         if (!shouldCompareBodies)
         {
             warnings.Add("기준 분석의 본문 지문 방식이 지금과 다릅니다(이전 버전). 본문 변경은 비교하지 않았습니다. 다시 기준을 저장하세요.");
         }
+        return warnings;
+    }
 
-        var beforeEntries = before.EntryPoints.Select(e => EntryKey(before, e)).ToHashSet();
-        var afterEntries = after.EntryPoints.Select(e => EntryKey(after, e)).ToHashSet();
-
-        // 시그니처는 양쪽 모두 있을 때만 열쇠에 쓴다. 한쪽이 옛 결과면 전부 "시그니처 변경"으로 보이는 것을 막는다.
-        var shouldUseSignature = shouldCompareBodies && HasSignatures(before) && HasSignatures(after);
-        var beforeFunctions = Functions(before, shouldUseSignature);
-        var afterFunctions = Functions(after, shouldUseSignature);
-        var addedFunctions = afterFunctions.Keys.Except(beforeFunctions.Keys).Select(k => afterFunctions[k]).ToList();
-        var removedFunctions =
-            beforeFunctions.Keys.Except(afterFunctions.Keys).Select(k => beforeFunctions[k]).ToList();
-        var bodyChangedFunctions = beforeFunctions.Keys.Intersect(afterFunctions.Keys)
-            .Where(k => shouldCompareBodies && before.Nodes[beforeFunctions[k].NodeId!].BodyHash.Length > 0 &&
-                        before.Nodes[beforeFunctions[k].NodeId!].BodyHash !=
-                        after.Nodes[afterFunctions[k].NodeId!].BodyHash)
-            .Select(k => afterFunctions[k]).OrderBy(f => f.Name).ToList();
-
-        // 같은 이름이 하나 지워지고 하나 생겼으면 시그니처 변경으로 묶는다
+    // 같은 이름이 하나 지워지고 하나 생겼으면 시그니처 변경으로 묶는다(묶은 것은 두 목록에서 뺀다)
+    private static List<(FunctionRef, FunctionRef)> PairSignatureChanges(List<FunctionRef> removedFunctions,
+                                                                         List<FunctionRef> addedFunctions)
+    {
         var signatureChangedFunctions = new List<(FunctionRef, FunctionRef)>();
         foreach (var sameNameRemovals in removedFunctions.GroupBy(r => r.Name).ToList())
         {
@@ -80,8 +121,14 @@ public static class SnapshotComparer
                 addedFunctions.Remove(sameNameAdditions[0]);
             }
         }
+        return signatureChangedFunctions;
+    }
 
-        // 본문이 똑같은 삭제·추가 쌍 = 이름 변경 후보(확정하지 않음)
+    // 본문이 똑같은 삭제·추가 쌍 = 이름 변경 후보(확정하지 않음)
+    private static List<(FunctionRef, FunctionRef)> RenameCandidates(TraceGraph before, TraceGraph after,
+                                                                     List<FunctionRef> removedFunctions,
+                                                                     List<FunctionRef> addedFunctions)
+    {
         var renames = new List<(FunctionRef, FunctionRef)>();
         foreach (var r in removedFunctions)
         {
@@ -94,29 +141,17 @@ public static class SnapshotComparer
                 renames.Add((r, sameBodyAdditions[0]));
             }
         }
-
-        // 호출은 함수 열쇠(오버로드·파일 구분)로 비교하고, 화면에 낼 때만 읽기 쉬운 이름으로 바꾼다
-        var beforeCalls = Calls(before, beforeFunctions);
-        var afterCalls = Calls(after, afterFunctions);
-        var displayNames = Display(beforeFunctions.Values.Concat(afterFunctions.Values));
-        string Show(string key) =>
-            displayNames.TryGetValue(key, out var d) ? d
-            : key.StartsWith("ext:", StringComparison.Ordinal) ? key["ext:".Length..] : key;
-        List<(string, string)> Readable(IEnumerable<(string From, string To)> calls) =>
-            calls.Select(c => (Show(c.From), Show(c.To))).OrderBy(c => c.Item1).ThenBy(c => c.Item2).ToList();
-
-        return new CompareResult(
-            warnings,
-            afterEntries.Except(beforeEntries).Order().ToList(),
-            beforeEntries.Except(afterEntries).Order().ToList(),
-            addedFunctions.OrderBy(f => f.Name).ToList(),
-            removedFunctions.OrderBy(f => f.Name).ToList(),
-            bodyChangedFunctions,
-            signatureChangedFunctions,
-            renames,
-            Readable(afterCalls.Except(beforeCalls)),
-            Readable(beforeCalls.Except(afterCalls)));
+        return renames;
     }
+
+    private static List<(string, string)> Readable(Dictionary<string, string> displayNames,
+                                                   IEnumerable<(string From, string To)> calls) =>
+        calls.Select(c => (Show(displayNames, c.From), Show(displayNames, c.To)))
+            .OrderBy(c => c.Item1).ThenBy(c => c.Item2).ToList();
+
+    private static string Show(Dictionary<string, string> displayNames, string key) =>
+        displayNames.TryGetValue(key, out var d) ? d
+        : key.StartsWith("ext:", StringComparison.Ordinal) ? key["ext:".Length..] : key;
 
     // 이름이 겹치지 않으면 이름만, 겹치면(오버로드·파일별 static) 시그니처나 파일을 붙인다
     private static Dictionary<string, string> Display(IEnumerable<FunctionRef> functions)

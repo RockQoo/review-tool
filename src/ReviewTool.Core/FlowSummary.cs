@@ -25,72 +25,92 @@ public static class FlowSummary
     public static Result Build(TraceGraph graph, TraceIndex index, string rootId, Int32 maxDepth = DefaultMaxDepth,
                                Int32 limit = DefaultLimit)
     {
-        var items = new List<Item>();
-        var expandedIds = new HashSet<string>();
-        var isTruncated = false;
+        var walker = new Walker(graph, index, maxDepth, limit);
+        if (graph.Nodes.ContainsKey(rootId))
+        {
+            walker.Walk([rootId], 0);
+        }
+        var tags = walker.Items.SelectMany(i => i.Tags).Distinct().ToList();
+        return new Result(walker.Items, walker.IsTruncated, tags);
+    }
 
-        void Walk(List<string> pathIds, Int32 depth)
+    // 깊이 우선으로 내려가며 항목을 모은다. 같은 함수는 처음 만난 곳에서 한 번만 펼친다.
+    private sealed class Walker(TraceGraph graph, TraceIndex index, Int32 maxDepth, Int32 limit)
+    {
+        private readonly HashSet<string> _expandedIds = [];
+
+        public List<Item> Items { get; } = [];
+
+        public bool IsTruncated { get; private set; }
+
+        public void Walk(List<string> pathIds, Int32 depth)
         {
             var id = pathIds[^1];
-            if (!expandedIds.Add(id))
+            if (!_expandedIds.Add(id))
             {
                 return;
             }
             var caller = graph.Nodes[id];
             var edges = index.ChildrenOf(id);
-            var callLines = edges.Where(e => graph.Nodes.TryGetValue(e.To, out var t) && t.Tags.Count > 0)
-                .SelectMany(e => e.CallSites.Select(s => s.Line)).ToHashSet();
-            // 본문 규칙에 걸린 줄(호출로 잡히지 않은 SP 이름 등)은 그 줄 앞의 호출들 사이에 끼운다
-            var lineHits =
-                new Queue<TaggedLine>(caller.TagLines.Where(t => !callLines.Contains(t.Line)).OrderBy(t => t.Line));
-            void LinesBefore(Int32 line)
-            {
-                while (lineHits.Count > 0 && lineHits.Peek().Line < line && items.Count < limit)
-                {
-                    var hit = lineHits.Dequeue();
-                    items.Add(
-                        new Item(hit.Tags, "", id, hit.Line, LineText(caller, hit.Line), depth, [.. pathIds],
-                                 "Static"));
-                }
-            }
+            var lineHits = UncalledTagLines(caller, edges);
             foreach (var e in edges)
             {
-                if (items.Count >= limit)
+                if (Items.Count >= limit)
                 {
-                    isTruncated = true;
+                    IsTruncated = true;
                     return;
                 }
-                LinesBefore(e.CallSites.Count > 0 ? e.CallSites.Min(s => s.Line) : Int32.MaxValue);
-                // Register(this, &C::H) 처럼 주소만 넘긴 것은 실행이 아니다(시작 흐름이 핸들러 안으로 새지 않게)
-                if (!graph.Nodes.TryGetValue(e.To, out var callee) || TraceQueries.IsAddressOnly(graph, e))
-                {
-                    continue;
-                }
-                if (callee.Tags.Count > 0)
-                {
-                    var line = e.CallSites.Count > 0 ? e.CallSites.Min(s => s.Line) : caller.StartLine;
-                    items.Add(
-                        new Item(callee.Tags, e.To, id, line, LineText(caller, line), depth, [.. pathIds, e.To],
-                                 e.Resolution));
-                }
-                if (depth < maxDepth && callee.Kind != NodeKind.External && !pathIds.Contains(e.To))
-                {
-                    Walk([.. pathIds, e.To], depth + 1);
-                }
+                AddLinesBefore(lineHits, caller, pathIds, depth,
+                               e.CallSites.Count > 0 ? e.CallSites.Min(s => s.Line) : Int32.MaxValue);
+                VisitEdge(caller, e, pathIds, depth);
             }
-            LinesBefore(Int32.MaxValue);
+            AddLinesBefore(lineHits, caller, pathIds, depth, Int32.MaxValue);
             if (lineHits.Count > 0)
             {
-                isTruncated = true;
+                IsTruncated = true;
             }
         }
 
-        if (graph.Nodes.ContainsKey(rootId))
+        // 본문 규칙에 걸린 줄(호출로 잡히지 않은 SP 이름 등)은 그 줄 앞의 호출들 사이에 끼운다
+        private Queue<TaggedLine> UncalledTagLines(TraceNode caller, List<TraceEdge> edges)
         {
-            Walk([rootId], 0);
+            var callLines = edges.Where(e => graph.Nodes.TryGetValue(e.To, out var t) && t.Tags.Count > 0)
+                .SelectMany(e => e.CallSites.Select(s => s.Line)).ToHashSet();
+            return new Queue<TaggedLine>(caller.TagLines.Where(t => !callLines.Contains(t.Line)).OrderBy(t => t.Line));
         }
-        var tags = items.SelectMany(i => i.Tags).Distinct().ToList();
-        return new Result(items, isTruncated, tags);
+
+        private void AddLinesBefore(Queue<TaggedLine> lineHits, TraceNode caller, List<string> pathIds, Int32 depth,
+                                    Int32 line)
+        {
+            var id = pathIds[^1];
+            while (lineHits.Count > 0 && lineHits.Peek().Line < line && Items.Count < limit)
+            {
+                var hit = lineHits.Dequeue();
+                Items.Add(
+                    new Item(hit.Tags, "", id, hit.Line, LineText(caller, hit.Line), depth, [.. pathIds],
+                             "Static"));
+            }
+        }
+
+        private void VisitEdge(TraceNode caller, TraceEdge e, List<string> pathIds, Int32 depth)
+        {
+            // Register(this, &C::H) 처럼 주소만 넘긴 것은 실행이 아니다(시작 흐름이 핸들러 안으로 새지 않게)
+            if (!graph.Nodes.TryGetValue(e.To, out var callee) || TraceQueries.IsAddressOnly(graph, e))
+            {
+                return;
+            }
+            if (callee.Tags.Count > 0)
+            {
+                var line = e.CallSites.Count > 0 ? e.CallSites.Min(s => s.Line) : caller.StartLine;
+                Items.Add(
+                    new Item(callee.Tags, e.To, pathIds[^1], line, LineText(caller, line), depth, [.. pathIds, e.To],
+                             e.Resolution));
+            }
+            if (depth < maxDepth && callee.Kind != NodeKind.External && !pathIds.Contains(e.To))
+            {
+                Walk([.. pathIds, e.To], depth + 1);
+            }
+        }
     }
 
     private static string LineText(TraceNode node, Int32 line)
@@ -110,15 +130,7 @@ public static class FlowSummary
         }
         foreach (var i in result.Items)
         {
-            var caller = graph.Nodes[i.CallerId];
-            sb.Append(' ', i.Depth * 2).Append("- [").Append(string.Join(", ", i.Tags)).Append("] ")
-              .Append(i.CalleeId.Length > 0 ? graph.Nodes[i.CalleeId].Name : $"{caller.Name} 본문")
-              .Append("  (").Append(caller.File).Append(':').Append(i.Line).Append(')');
-            if (i.LineText.Length > 0)
-            {
-                sb.Append("  `").Append(i.LineText.Replace('`', '\'')).Append('`');
-            }
-            sb.Append('\n');
+            AppendItem(sb, graph, i);
         }
         if (result.IsTruncated)
         {
@@ -130,5 +142,18 @@ public static class FlowSummary
             sb.Append("- ").Append(l).Append('\n');
         }
         return sb.ToString();
+    }
+
+    private static void AppendItem(StringBuilder sb, TraceGraph graph, Item i)
+    {
+        var caller = graph.Nodes[i.CallerId];
+        sb.Append(' ', i.Depth * 2).Append("- [").Append(string.Join(", ", i.Tags)).Append("] ")
+          .Append(i.CalleeId.Length > 0 ? graph.Nodes[i.CalleeId].Name : $"{caller.Name} 본문")
+          .Append("  (").Append(caller.File).Append(':').Append(i.Line).Append(')');
+        if (i.LineText.Length > 0)
+        {
+            sb.Append("  `").Append(i.LineText.Replace('`', '\'')).Append('`');
+        }
+        sb.Append('\n');
     }
 }

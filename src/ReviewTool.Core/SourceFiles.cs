@@ -15,14 +15,7 @@ public static class SourceFiles
         while (pendingDirs.Count > 0)
         {
             var (dir, depth) = pendingDirs.Pop();
-            string[] files;
-            string[] subdirs;
-            try
-            {
-                files = Directory.GetFiles(dir);
-                subdirs = depth < maxDepth ? Directory.GetDirectories(dir) : [];
-            }
-            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+            if (!TryList(dir, depth < maxDepth, out var files, out var subdirs))
             {
                 continue;
             }
@@ -33,15 +26,21 @@ public static class SourceFiles
                     yield return f;
                 }
             }
-            foreach (var d in subdirs.Reverse())
+            PushSubdirectories(pendingDirs, root, subdirs, depth + 1, excludeRegexes);
+        }
+    }
+
+    // 뒤에서부터 넣어 이름 순서대로 꺼내게 한다
+    private static void PushSubdirectories(Stack<(string Dir, Int32 Depth)> pendingDirs, string root,
+                                           string[] subdirs, Int32 depth, Regex[] excludeRegexes)
+    {
+        foreach (var d in subdirs.Reverse())
+        {
+            if (IsPrunedDirectory(root, d, excludeRegexes))
             {
-                var rel = Path.GetRelativePath(root, d).Replace('\\', '/');
-                if (IsPruned(Path.GetFileName(d), rel, excludeRegexes))
-                {
-                    continue;
-                }
-                pendingDirs.Push((d, depth + 1));
+                continue;
             }
+            pendingDirs.Push((d, depth));
         }
     }
 
@@ -54,23 +53,13 @@ public static class SourceFiles
         while (pendingDirs.Count > 0)
         {
             var (dir, depth) = pendingDirs.Dequeue();
-            if (depth >= maxDepth)
-            {
-                continue;
-            }
-            string[] subdirs;
-            try
-            {
-                subdirs = Directory.GetDirectories(dir);
-            }
-            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+            if (depth >= maxDepth || !TryGetSubdirectories(dir, out var subdirs))
             {
                 continue;
             }
             foreach (var d in subdirs)
             {
-                var rel = Path.GetRelativePath(root, d).Replace('\\', '/');
-                if (IsPruned(Path.GetFileName(d), rel, excludeRegexes))
+                if (IsPrunedDirectory(root, d, excludeRegexes))
                 {
                     continue;
                 }
@@ -79,6 +68,40 @@ public static class SourceFiles
             }
         }
     }
+
+    // 읽을 수 없는 폴더(권한·IO 오류)는 false
+    private static bool TryList(string dir, bool isSubdirsWanted, out string[] files, out string[] subdirs)
+    {
+        try
+        {
+            files = Directory.GetFiles(dir);
+            subdirs = isSubdirsWanted ? Directory.GetDirectories(dir) : [];
+            return true;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+        {
+            files = [];
+            subdirs = [];
+            return false;
+        }
+    }
+
+    private static bool TryGetSubdirectories(string dir, out string[] subdirs)
+    {
+        try
+        {
+            subdirs = Directory.GetDirectories(dir);
+            return true;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+        {
+            subdirs = [];
+            return false;
+        }
+    }
+
+    private static bool IsPrunedDirectory(string root, string dir, Regex[] excludeRegexes) =>
+        IsPruned(Path.GetFileName(dir), Path.GetRelativePath(root, dir).Replace('\\', '/'), excludeRegexes);
 
     private static bool IsPruned(string name, string rel, Regex[] excludeRegexes) =>
         name.StartsWith('.') || IsBuildOutput(name) ||

@@ -22,15 +22,16 @@ public static partial class LineDiff
         var newLines = afterLines.Take(MaxLines).ToList();
         var oldKeys = oldLines.Select(Key).ToArray();
         var newKeys = newLines.Select(Key).ToArray();
-        // lcs[i, j] = a[i..], b[j..] 의 최장 공통 부분열 길이
-        var lcs = new Int32[oldKeys.Length + 1, newKeys.Length + 1];
-        for (var i = oldKeys.Length - 1; i >= 0; i--)
-        {
-            for (var j = newKeys.Length - 1; j >= 0; j--)
-            {
-                lcs[i, j] = oldKeys[i] == newKeys[j] ? lcs[i + 1, j + 1] + 1 : Math.Max(lcs[i + 1, j], lcs[i, j + 1]);
-            }
-        }
+        var diffLines = Align(oldLines, newLines, oldKeys, newKeys, beforeStart, afterStart);
+        MoveRemovedBeforeAdded(diffLines);
+        return diffLines;
+    }
+
+    // 최장 공통 부분열을 따라 같은 줄·더한 줄·지운 줄을 차례로 늘어놓는다
+    private static List<Line> Align(List<string> oldLines, List<string> newLines, string[] oldKeys, string[] newKeys,
+                                    Int32 beforeStart, Int32 afterStart)
+    {
+        var lcs = LcsTable(oldKeys, newKeys);
         var diffLines = new List<Line>(Math.Max(oldLines.Count, newLines.Count));
         Int32 x = 0, y = 0;
         while (x < oldKeys.Length || y < newKeys.Length)
@@ -52,7 +53,26 @@ public static partial class LineDiff
                 x++;
             }
         }
-        // 같은 자리에서 지운 줄이 더한 줄보다 먼저 보이게(읽기 쉬운 순서: - 다음 +)
+        return diffLines;
+    }
+
+    // lcs[i, j] = a[i..], b[j..] 의 최장 공통 부분열 길이
+    private static Int32[,] LcsTable(string[] oldKeys, string[] newKeys)
+    {
+        var lcs = new Int32[oldKeys.Length + 1, newKeys.Length + 1];
+        for (var i = oldKeys.Length - 1; i >= 0; i--)
+        {
+            for (var j = newKeys.Length - 1; j >= 0; j--)
+            {
+                lcs[i, j] = oldKeys[i] == newKeys[j] ? lcs[i + 1, j + 1] + 1 : Math.Max(lcs[i + 1, j], lcs[i, j + 1]);
+            }
+        }
+        return lcs;
+    }
+
+    // 같은 자리에서 지운 줄이 더한 줄보다 먼저 보이게(읽기 쉬운 순서: - 다음 +)
+    private static void MoveRemovedBeforeAdded(List<Line> diffLines)
+    {
         for (var i = 1; i < diffLines.Count; i++)
         {
             var j = i;
@@ -62,7 +82,6 @@ public static partial class LineDiff
                 j--;
             }
         }
-        return diffLines;
     }
 
     public static (Int32 Added, Int32 Removed) Count(IEnumerable<Line> lines)

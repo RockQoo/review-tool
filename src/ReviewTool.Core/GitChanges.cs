@@ -142,6 +142,28 @@ public static partial class GitChanges
 
     private static (Int32, string, string) RunGit(string root, string[] args)
     {
+        var psi = GitStartInfo(root, args);
+        try
+        {
+            using var p = Process.Start(psi)!;
+            var stdout = p.StandardOutput.ReadToEndAsync();
+            var stderr = p.StandardError.ReadToEndAsync();
+            if (!p.WaitForExit(GitTimeoutMs))
+            {
+                try { p.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+                return (-1, "", "git 이 30초 안에 끝나지 않았습니다");
+            }
+            return (p.ExitCode, stdout.Result, stderr.Result);
+        }
+        catch (System.ComponentModel.Win32Exception ex)
+        {
+            return (-1, "", $"git 을 실행하지 못했습니다(설치·PATH 확인): {ex.Message}");
+        }
+    }
+
+    // 셸을 거치지 않고 읽기 전용(--no-optional-locks)으로 대상 저장소에서 실행한다
+    private static ProcessStartInfo GitStartInfo(string root, string[] args)
+    {
         var psi = new ProcessStartInfo("git")
         {
             RedirectStandardOutput = true,
@@ -161,21 +183,6 @@ public static partial class GitChanges
         {
             psi.ArgumentList.Add(a);
         }
-        try
-        {
-            using var p = Process.Start(psi)!;
-            var stdout = p.StandardOutput.ReadToEndAsync();
-            var stderr = p.StandardError.ReadToEndAsync();
-            if (!p.WaitForExit(GitTimeoutMs))
-            {
-                try { p.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
-                return (-1, "", "git 이 30초 안에 끝나지 않았습니다");
-            }
-            return (p.ExitCode, stdout.Result, stderr.Result);
-        }
-        catch (System.ComponentModel.Win32Exception ex)
-        {
-            return (-1, "", $"git 을 실행하지 못했습니다(설치·PATH 확인): {ex.Message}");
-        }
+        return psi;
     }
 }

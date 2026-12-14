@@ -74,27 +74,32 @@ public static class SnapshotStore
             using var stream = File.OpenRead(file);
             var headBytes = new Byte[Math.Min(stream.Length, HeadByteCount)];
             var read = stream.Read(headBytes, 0, headBytes.Length);
-            var reader =
-                new System.Text.Json.Utf8JsonReader(headBytes.AsSpan(0, read), isFinalBlock: read == stream.Length,
-                                                    state: default);
-            while (reader.Read())
-            {
-                if (reader.TokenType == System.Text.Json.JsonTokenType.PropertyName && reader.CurrentDepth == 1 &&
-                    reader.ValueTextEquals("analyzedAt") && reader.Read())
-                {
-                    return reader.GetDateTimeOffset();
-                }
-                if (reader.CurrentDepth == 1 &&
-                    reader.TokenType is System.Text.Json.JsonTokenType.StartArray or
-                    System.Text.Json.JsonTokenType.StartObject)
-                {
-                    reader.Skip();
-                }
-            }
+            return FindAnalyzedAt(headBytes.AsSpan(0, read), isFinalBlock: read == stream.Length);
         }
         catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or InvalidOperationException or
                                    FormatException)
         {
+        }
+        return null;
+    }
+
+    // 예외(JsonException 등)는 부르는 쪽이 받는다
+    private static DateTimeOffset? FindAnalyzedAt(ReadOnlySpan<Byte> head, bool isFinalBlock)
+    {
+        var reader = new System.Text.Json.Utf8JsonReader(head, isFinalBlock: isFinalBlock, state: default);
+        while (reader.Read())
+        {
+            if (reader.TokenType == System.Text.Json.JsonTokenType.PropertyName && reader.CurrentDepth == 1 &&
+                reader.ValueTextEquals("analyzedAt") && reader.Read())
+            {
+                return reader.GetDateTimeOffset();
+            }
+            if (reader.CurrentDepth == 1 &&
+                reader.TokenType is System.Text.Json.JsonTokenType.StartArray or
+                System.Text.Json.JsonTokenType.StartObject)
+            {
+                reader.Skip();
+            }
         }
         return null;
     }

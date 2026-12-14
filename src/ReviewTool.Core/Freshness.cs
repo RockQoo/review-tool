@@ -69,6 +69,22 @@ public static class Freshness
         }
 
         var recordedInputs = graph.Inputs.ToDictionary(i => i.File, StringComparer.OrdinalIgnoreCase);
+        var (seenFiles, changedFiles, addedFiles) = ScanCurrentFiles(root, currentFiles, recordedInputs);
+        var removedFiles = recordedInputs.Keys.Where(k => !seenFiles.Contains(k)).ToList();
+        var isConfigChanged = currentConfigHash is not null && graph.ConfigHash.Length > 0 &&
+            currentConfigHash != graph.ConfigHash;
+        var state = changedFiles.Count + addedFiles.Count + removedFiles.Count == 0 && !isConfigChanged
+            ? FreshnessState.Fresh
+            : FreshnessState.Stale;
+        return new FreshnessReport(state, changedFiles.Order().ToList(), addedFiles.Order().ToList(),
+                                   removedFiles.Order().ToList(),
+                                   isConfigChanged);
+    }
+
+    // 지금 파일들을 기록과 맞춰 본 파일·바뀐 파일·새 파일(모두 상대 경로)을 가른다
+    private static (HashSet<string> SeenFiles, List<string> ChangedFiles, List<string> AddedFiles) ScanCurrentFiles(
+        string root, IEnumerable<string> currentFiles, Dictionary<string, InputFile> recordedInputs)
+    {
         var seenFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var changedFiles = new List<string>();
         var addedFiles = new List<string>();
@@ -81,25 +97,22 @@ public static class Freshness
                 addedFiles.Add(rel);
                 continue;
             }
-            var info = new FileInfo(path);
-            if (info.Length == before.Size && info.LastWriteTimeUtc.Ticks == before.LastWriteTicks)
-            {
-                continue;
-            }
-            if (info.Length != before.Size || InputFile.HashOf(path) != before.Hash)
+            if (IsContentChanged(path, before))
             {
                 changedFiles.Add(rel);
             }
         }
-        var removedFiles = recordedInputs.Keys.Where(k => !seenFiles.Contains(k)).ToList();
-        var isConfigChanged = currentConfigHash is not null && graph.ConfigHash.Length > 0 &&
-            currentConfigHash != graph.ConfigHash;
-        var state = changedFiles.Count + addedFiles.Count + removedFiles.Count == 0 && !isConfigChanged
-            ? FreshnessState.Fresh
-            : FreshnessState.Stale;
-        return new FreshnessReport(state, changedFiles.Order().ToList(), addedFiles.Order().ToList(),
-                                   removedFiles.Order().ToList(),
-                                   isConfigChanged);
+        return (seenFiles, changedFiles, addedFiles);
+    }
+
+    private static bool IsContentChanged(string path, InputFile before)
+    {
+        var info = new FileInfo(path);
+        if (info.Length == before.Size && info.LastWriteTimeUtc.Ticks == before.LastWriteTicks)
+        {
+            return false;
+        }
+        return info.Length != before.Size || InputFile.HashOf(path) != before.Hash;
     }
 
     // 파일·설정 지문으로 남기는 SHA-256 16진수 앞자리 수

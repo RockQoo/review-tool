@@ -18,11 +18,7 @@ public static class ImpactAnalyzer
 
     public static ImpactResult Analyze(TraceGraph graph, string targetId)
     {
-        var callers = new Dictionary<string, List<string>>();
-        foreach (var e in graph.Edges)
-        {
-            (callers.TryGetValue(e.To, out var callerIds) ? callerIds : callers[e.To] = []).Add(e.From);
-        }
+        var callers = CallersOf(graph);
         var nodeEntries = graph.EntryPoints.GroupBy(e => e.NodeId)
             .ToDictionary(nodeEntryPoints => nodeEntryPoints.Key, nodeEntryPoints => nodeEntryPoints.First());
 
@@ -36,12 +32,7 @@ public static class ImpactAnalyzer
             var id = pendingIds.Dequeue();
             if (nodeEntries.TryGetValue(id, out var entry))
             {
-                var pathIds = new List<string>();
-                for (var cur = id; cur is not null; cur = nextIds[cur])
-                {
-                    pathIds.Add(cur);
-                }
-                impactedEntries.Add(new ImpactedEntry(entry, pathIds));
+                impactedEntries.Add(new ImpactedEntry(entry, PathToTarget(nextIds, id)));
             }
             foreach (var caller in callers.GetValueOrDefault(id) ?? [])
             {
@@ -54,5 +45,26 @@ public static class ImpactAnalyzer
         return new ImpactResult(targetId,
             impactedEntries.OrderBy(f => f.Entry.Group).ThenBy(f => f.Entry.Label).ToList(),
             nextIds.Count - 1);
+    }
+
+    // 함수 → 그 함수를 부르는 함수들(선 순서대로)
+    private static Dictionary<string, List<string>> CallersOf(TraceGraph graph)
+    {
+        var callers = new Dictionary<string, List<string>>();
+        foreach (var e in graph.Edges)
+        {
+            (callers.TryGetValue(e.To, out var callerIds) ? callerIds : callers[e.To] = []).Add(e.From);
+        }
+        return callers;
+    }
+
+    private static List<string> PathToTarget(Dictionary<string, string?> nextIds, string id)
+    {
+        var pathIds = new List<string>();
+        for (var cur = id; cur is not null; cur = nextIds[cur])
+        {
+            pathIds.Add(cur);
+        }
+        return pathIds;
     }
 }

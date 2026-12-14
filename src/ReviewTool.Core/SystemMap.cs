@@ -60,7 +60,24 @@ public static class SystemMap
         var processes = new ProcessMap(graph);
         var entryNodes = graph.EntryPoints.Select(e => e.NodeId).ToHashSet();
         var nodeClasses = graph.Nodes.Values.Where(n => n.Kind != NodeKind.External).ToDictionary(n => n.Id, ClassOf);
-        var classes = nodeClasses.GroupBy(kv => kv.Value).Select(classNodes =>
+        var classes = ClassBoxes(graph, processes, entryNodes, nodeClasses);
+
+        var links = new Dictionary<(string, string, string), (Int32 Count, SortedSet<string> Keys)>();
+        AddCallLinks(graph, nodeClasses, links);
+        AddPacketLinks(graph, nodeClasses, links);
+        var mapLinks =
+            links.Select(kv => new Link(kv.Key.Item1, kv.Key.Item2, kv.Key.Item3, kv.Value.Count, [.. kv.Value.Keys]))
+                .ToList();
+        var names =
+            classes.Select(c => c.Process).Distinct().OrderBy(p => p.Length == 0).ThenBy(p => p, StringComparer.Ordinal)
+                .ToList();
+        return new Result(names, classes, mapLinks);
+    }
+
+    // 클래스마다 함수가 가장 많이 있는 프로세스에 둔다
+    private static List<ClassBox> ClassBoxes(TraceGraph graph, ProcessMap processes, HashSet<string> entryNodes,
+                                             Dictionary<string, string> nodeClasses) =>
+        nodeClasses.GroupBy(kv => kv.Value).Select(classNodes =>
         {
             var process = classNodes.Select(kv => processes.OfFile(graph.Nodes[kv.Key].File))
                 .GroupBy(p => p).OrderByDescending(sameProcesses => sameProcesses.Count())
@@ -70,31 +87,24 @@ public static class SystemMap
                                 classNodes.Count(kv => entryNodes.Contains(kv.Key)));
         }).OrderBy(c => c.Process, StringComparer.Ordinal).ThenBy(c => c.Id, StringComparer.Ordinal).ToList();
 
-        var links = new Dictionary<(string, string, string), (Int32 Count, SortedSet<string> Keys)>();
-        void Add(string from, string to, string kind, string? key)
-        {
-            if (from == to)
-            {
-                return;
-            }
-            var k = (from, to, kind);
-            if (!links.TryGetValue(k, out var v))
-            {
-                v = (0, new SortedSet<string>(StringComparer.Ordinal));
-            }
-            if (key is not null)
-            {
-                v.Keys.Add(key);
-            }
-            links[k] = (v.Count + 1, v.Keys);
-        }
+    private static void AddCallLinks(
+        TraceGraph graph, Dictionary<string, string> nodeClasses,
+        Dictionary<(string, string, string), (Int32 Count, SortedSet<string> Keys)> links)
+    {
         foreach (var e in graph.Edges)
         {
             if (nodeClasses.TryGetValue(e.From, out var a) && nodeClasses.TryGetValue(e.To, out var b))
             {
-                Add(a, b, e.Resolution == "Static" ? "call" : "guess", null);
+                AddLink(links, a, b, e.Resolution == "Static" ? "call" : "guess", null);
             }
         }
+    }
+
+    // 다른 프로세스로 가는 패킷: 보낸 클래스 → 같은 이름을 받는 클래스
+    private static void AddPacketLinks(
+        TraceGraph graph, Dictionary<string, string> nodeClasses,
+        Dictionary<(string, string, string), (Int32 Count, SortedSet<string> Keys)> links)
+    {
         var cross = graph.Channels.Where(c => c.IsCrossProcess).Select(c => c.Name).ToHashSet();
         var receivers = graph.Messages.Where(m => m.Role == MessageRole.Receive && cross.Contains(m.Channel))
             .GroupBy(m => (m.Channel, m.Key))
@@ -110,17 +120,29 @@ public static class SystemMap
             {
                 if (nodeClasses.TryGetValue(r, out var to))
                 {
-                    Add(from, to, "packet", s.Key);
+                    AddLink(links, from, to, "packet", s.Key);
                 }
             }
         }
-        var mapLinks =
-            links.Select(kv => new Link(kv.Key.Item1, kv.Key.Item2, kv.Key.Item3, kv.Value.Count, [.. kv.Value.Keys]))
-                .ToList();
-        var names =
-            classes.Select(c => c.Process).Distinct().OrderBy(p => p.Length == 0).ThenBy(p => p, StringComparer.Ordinal)
-                .ToList();
-        return new Result(names, classes, mapLinks);
+    }
+
+    private static void AddLink(Dictionary<(string, string, string), (Int32 Count, SortedSet<string> Keys)> links,
+                                string from, string to, string kind, string? key)
+    {
+        if (from == to)
+        {
+            return;
+        }
+        var k = (from, to, kind);
+        if (!links.TryGetValue(k, out var v))
+        {
+            v = (0, new SortedSet<string>(StringComparer.Ordinal));
+        }
+        if (key is not null)
+        {
+            v.Keys.Add(key);
+        }
+        links[k] = (v.Count + 1, v.Keys);
     }
 
     // 흐름에서 따라가는 함수 수 상한

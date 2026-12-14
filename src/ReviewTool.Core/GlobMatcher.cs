@@ -15,24 +15,7 @@ public static class GlobMatcher
             var c = g[i];
             if (c == '*')
             {
-                if (i + 1 < g.Length && g[i + 1] == '*')
-                {
-                    i++;
-                    // "**/" 는 0단계 이상
-                    if (i + 1 < g.Length && g[i + 1] == '/')
-                    {
-                        i++;
-                        sb.Append("(?:.*/)?");
-                    }
-                    else
-                    {
-                        sb.Append(".*");
-                    }
-                }
-                else
-                {
-                    sb.Append("[^/]*");
-                }
+                i = AppendStar(sb, g, i);
             }
             else if (c == '?')
             {
@@ -45,6 +28,30 @@ public static class GlobMatcher
         }
         sb.Append('$');
         return new Regex(sb.ToString(), RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    }
+
+    // g[i] 의 '*'(또는 "**", "**/")를 정규식으로 붙이고 마지막으로 읽은 글자 위치를 돌려준다
+    private static Int32 AppendStar(StringBuilder sb, string g, Int32 i)
+    {
+        if (i + 1 < g.Length && g[i + 1] == '*')
+        {
+            i++;
+            // "**/" 는 0단계 이상
+            if (i + 1 < g.Length && g[i + 1] == '/')
+            {
+                i++;
+                sb.Append("(?:.*/)?");
+            }
+            else
+            {
+                sb.Append(".*");
+            }
+        }
+        else
+        {
+            sb.Append("[^/]*");
+        }
+        return i;
     }
 
     public static Func<string, bool> Build(IReadOnlyList<string> includePatterns, IReadOnlyList<string> excludePatterns)

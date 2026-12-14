@@ -24,34 +24,16 @@ public static class AiStreamParser
         {
             yield break;
         }
-        switch (Str(root, "type"))
+        var events = Str(root, "type") switch
         {
-            case "stream_event":
-                if (root.TryGetProperty("event", out var ev) && Str(ev, "type") == "content_block_delta"
-                    && ev.TryGetProperty("delta", out var delta) && Str(delta, "type") == "text_delta")
-                {
-                    yield return new AiEvent(AiEventKind.Text, Str(delta, "text"));
-                }
-                break;
-            case "assistant":
-                // 완성된 메시지. 글자는 위의 조각으로 이미 받았으니 도구 사용만 본다.
-                if (root.TryGetProperty("message", out var msg) && msg.TryGetProperty("content", out var content)
-                    && content.ValueKind == JsonValueKind.Array)
-                {
-                    foreach (var block in content.EnumerateArray())
-                    {
-                        if (Str(block, "type") == "tool_use")
-                        {
-                            yield return new AiEvent(AiEventKind.Tool, ToolText(Str(block, "name"), block));
-                        }
-                    }
-                }
-                break;
-            case "result":
-                yield return root.TryGetProperty("is_error", out var err) && err.ValueKind == JsonValueKind.True
-                    ? new AiEvent(AiEventKind.Error, Str(root, "result"))
-                    : new AiEvent(AiEventKind.Done, "");
-                break;
+            "stream_event" => ClaudeTextDelta(root),
+            "assistant" => ClaudeToolUses(root),
+            "result" => [ClaudeResult(root)],
+            _ => [],
+        };
+        foreach (var e in events)
+        {
+            yield return e;
         }
     }
 
@@ -62,34 +44,66 @@ public static class AiStreamParser
         {
             yield break;
         }
-        switch (Str(root, "type"))
+        var events = Str(root, "type") switch
         {
-            case "item.started" or "item.completed":
-                if (!root.TryGetProperty("item", out var item))
+            "item.started" or "item.completed" => CodexItem(root),
+            "turn.completed" => [new AiEvent(AiEventKind.Done, "")],
+            "turn.failed" => [new AiEvent(AiEventKind.Error,
+                root.TryGetProperty("error", out var fe) ? Str(fe, "message") : "실패")],
+            "error" => [new AiEvent(AiEventKind.Error, Str(root, "message"))],
+            _ => [],
+        };
+        foreach (var e in events)
+        {
+            yield return e;
+        }
+    }
+
+    private static IEnumerable<AiEvent> ClaudeTextDelta(JsonElement root)
+    {
+        if (root.TryGetProperty("event", out var ev) && Str(ev, "type") == "content_block_delta"
+            && ev.TryGetProperty("delta", out var delta) && Str(delta, "type") == "text_delta")
+        {
+            yield return new AiEvent(AiEventKind.Text, Str(delta, "text"));
+        }
+    }
+
+    // 완성된 메시지. 글자는 위의 조각으로 이미 받았으니 도구 사용만 본다.
+    private static IEnumerable<AiEvent> ClaudeToolUses(JsonElement root)
+    {
+        if (root.TryGetProperty("message", out var msg) && msg.TryGetProperty("content", out var content)
+            && content.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var block in content.EnumerateArray())
+            {
+                if (Str(block, "type") == "tool_use")
                 {
-                    break;
+                    yield return new AiEvent(AiEventKind.Tool, ToolText(Str(block, "name"), block));
                 }
-                var itemType = Str(item, "type");
-                var isCompleted = Str(root, "type") == "item.completed";
-                if (isCompleted && itemType == "agent_message")
-                {
-                    yield return new AiEvent(AiEventKind.Text, Str(item, "text") + "\n\n");
-                }
-                else if (!isCompleted && itemType == "command_execution")
-                {
-                    yield return new AiEvent(AiEventKind.Tool, "명령: " + Str(item, "command"));
-                }
-                break;
-            case "turn.completed":
-                yield return new AiEvent(AiEventKind.Done, "");
-                break;
-            case "turn.failed":
-                yield return new AiEvent(AiEventKind.Error,
-                    root.TryGetProperty("error", out var fe) ? Str(fe, "message") : "실패");
-                break;
-            case "error":
-                yield return new AiEvent(AiEventKind.Error, Str(root, "message"));
-                break;
+            }
+        }
+    }
+
+    private static AiEvent ClaudeResult(JsonElement root) =>
+        root.TryGetProperty("is_error", out var err) && err.ValueKind == JsonValueKind.True
+            ? new AiEvent(AiEventKind.Error, Str(root, "result"))
+            : new AiEvent(AiEventKind.Done, "");
+
+    private static IEnumerable<AiEvent> CodexItem(JsonElement root)
+    {
+        if (!root.TryGetProperty("item", out var item))
+        {
+            yield break;
+        }
+        var itemType = Str(item, "type");
+        var isCompleted = Str(root, "type") == "item.completed";
+        if (isCompleted && itemType == "agent_message")
+        {
+            yield return new AiEvent(AiEventKind.Text, Str(item, "text") + "\n\n");
+        }
+        else if (!isCompleted && itemType == "command_execution")
+        {
+            yield return new AiEvent(AiEventKind.Tool, "명령: " + Str(item, "command"));
         }
     }
 
