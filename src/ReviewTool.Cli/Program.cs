@@ -28,11 +28,7 @@ internal static class CliMain
         }
         if (args.Length < 2 || args[0] is not ("analyze" or "show" or "probe" or "check" or "report"))
         {
-            Console.Error.WriteLine("사용법: review-tool init <폴더> [--name 이름] [--force]");
-            Console.Error.WriteLine(
-                "        review-tool analyze|show|check <targets/이름.json> [--data <폴더>] [--strict]");
-            Console.Error.WriteLine(
-                "        review-tool report <targets/이름.json> [--entry 이름]... [--source] [--abs-paths] [--out 파일]");
+            PrintUsage();
             return 2;
         }
 
@@ -40,83 +36,115 @@ internal static class CliMain
         var dataRoot = Option(args, "--data") ?? DefaultDataRoot(config);
         var paths = new WorkPaths(dataRoot, config.Name);
 
-        if (args[0] == "probe")
+        return args[0] switch
         {
-            return await Probe.RunAsync(config, paths, args);
-        }
+            "probe" => await Probe.RunAsync(config, paths, args),
+            "report" => Report(config, paths, args),
+            "check" => Check(config, paths, args),
+            "show" => Show(paths),
+            _ => await AnalyzeAsync(config, paths),
+        };
+    }
 
-        if (args[0] == "report")
+    private static void PrintUsage()
+    {
+        Console.Error.WriteLine("사용법: review-tool init <폴더> [--name 이름] [--force]");
+        Console.Error.WriteLine(
+            "        review-tool analyze|show|check <targets/이름.json> [--data <폴더>] [--strict]");
+        Console.Error.WriteLine(
+            "        review-tool report <targets/이름.json> [--entry 이름]... [--source] [--abs-paths] [--out 파일]");
+    }
+
+    private static Int32 Report(TargetConfig config, WorkPaths paths, string[] args)
+    {
+        var loaded = TraceStore.TryLoad(paths.TraceFile);
+        if (loaded is null)
         {
-            var loaded = TraceStore.TryLoad(paths.TraceFile);
-            if (loaded is null)
-            {
-                Console.Error.WriteLine($"저장된 결과가 없음: {paths.TraceFile}");
-                return 1;
-            }
-            var index = new TraceIndex(loaded);
-            var options = new ShareReport.Options
-            {
-                ShouldIncludeSource = args.Contains("--source"),
-                ShouldIncludeAbsolutePaths = args.Contains("--abs-paths"),
-            };
-            for (var i = 0; i + 1 < args.Length; i++)
-            {
-                if (args[i] != "--entry")
-                {
-                    continue;
-                }
-                var wanted = args[i + 1];
-                var matchedIds =
-                    loaded.EntryPoints.Where(e => e.Label == wanted || e.NodeId == wanted).Select(e => e.NodeId)
-                        .Distinct().ToList();
-                if (matchedIds.Count == 0)
-                {
-                    Console.Error.WriteLine($"진입점을 찾지 못함: {wanted}");
-                    return 1;
-                }
-                options.EntryNodeIds.AddRange(matchedIds);
-            }
-            var report = Checks.Run(config.Checks, loaded, index, Checks.ReadFrom(config.Root));
-            var text = ShareReport.Build(loaded, index, options, report);
-            if (Option(args, "--out") is { } outFile)
-            {
-                File.WriteAllText(outFile, text);
-                Console.WriteLine($"저장: {outFile} ({text.Length}자)");
-            }
-            else
-            {
-                Console.WriteLine(text);
-            }
-            return 0;
+            Console.Error.WriteLine($"저장된 결과가 없음: {paths.TraceFile}");
+            return 1;
         }
-
-        if (args[0] == "check")
+        var index = new TraceIndex(loaded);
+        var options = new ShareReport.Options
         {
-            var loaded = TraceStore.TryLoad(paths.TraceFile);
-            if (loaded is null)
-            {
-                Console.Error.WriteLine($"저장된 결과가 없음: {paths.TraceFile}");
-                return 1;
-            }
-            var report = Checks.Run(config.Checks, loaded, new TraceIndex(loaded), Checks.ReadFrom(config.Root));
-            Console.WriteLine(Checks.ToText(loaded, report, config.Name));
-            return args.Contains("--strict") && report.Findings.Any(f => f.Certainty == Certainty.High)
-                ? StrictFailureExitCode
-                : 0;
-        }
-
-        if (args[0] == "show")
+            ShouldIncludeSource = args.Contains("--source"),
+            ShouldIncludeAbsolutePaths = args.Contains("--abs-paths"),
+        };
+        if (!TryAddEntries(loaded, args, options.EntryNodeIds))
         {
-            var saved = TraceStore.TryLoad(paths.TraceFile);
-            if (saved is null)
-            {
-                Console.Error.WriteLine($"저장된 결과가 없음: {paths.TraceFile}");
-                return 1;
-            }
-            PrintSummary(saved);
-            return 0;
+            return 1;
         }
+        var report = Checks.Run(config.Checks, loaded, index, Checks.ReadFrom(config.Root));
+        var text = ShareReport.Build(loaded, index, options, report);
+        WriteReport(text, Option(args, "--out"));
+        return 0;
+    }
 
+    // --out 이 있으면 파일로, 없으면 표준 출력으로
+    private static void WriteReport(string text, string? outFile)
+    {
+        if (outFile is not null)
+        {
+            File.WriteAllText(outFile, text);
+            Console.WriteLine($"저장: {outFile} ({text.Length}자)");
+        }
+        else
+        {
+            Console.WriteLine(text);
+        }
+    }
+
+    // --entry 이름(표시 이름 또는 함수 id)마다 맞는 진입점을 더한다. 못 찾은 것이 있으면 알리고 false
+    private static bool TryAddEntries(TraceGraph loaded, string[] args, List<string> entryNodeIds)
+    {
+        for (var i = 0; i + 1 < args.Length; i++)
+        {
+            if (args[i] != "--entry")
+            {
+                continue;
+            }
+            var wanted = args[i + 1];
+            var matchedIds =
+                loaded.EntryPoints.Where(e => e.Label == wanted || e.NodeId == wanted).Select(e => e.NodeId)
+                    .Distinct().ToList();
+            if (matchedIds.Count == 0)
+            {
+                Console.Error.WriteLine($"진입점을 찾지 못함: {wanted}");
+                return false;
+            }
+            entryNodeIds.AddRange(matchedIds);
+        }
+        return true;
+    }
+
+    private static Int32 Check(TargetConfig config, WorkPaths paths, string[] args)
+    {
+        var loaded = TraceStore.TryLoad(paths.TraceFile);
+        if (loaded is null)
+        {
+            Console.Error.WriteLine($"저장된 결과가 없음: {paths.TraceFile}");
+            return 1;
+        }
+        var report = Checks.Run(config.Checks, loaded, new TraceIndex(loaded), Checks.ReadFrom(config.Root));
+        Console.WriteLine(Checks.ToText(loaded, report, config.Name));
+        return args.Contains("--strict") && report.Findings.Any(f => f.Certainty == Certainty.High)
+            ? StrictFailureExitCode
+            : 0;
+    }
+
+    private static Int32 Show(WorkPaths paths)
+    {
+        var saved = TraceStore.TryLoad(paths.TraceFile);
+        if (saved is null)
+        {
+            Console.Error.WriteLine($"저장된 결과가 없음: {paths.TraceFile}");
+            return 1;
+        }
+        PrintSummary(saved);
+        return 0;
+    }
+
+    private static async Task<Int32> AnalyzeAsync(TargetConfig config, WorkPaths paths)
+    {
         using var cts = new CancellationTokenSource();
         Console.CancelKeyPress += (_, e) =>
         {
@@ -192,6 +220,14 @@ internal static class CliMain
             Console.Error.WriteLine($"{ex.Message} (덮어쓰려면 --force, 다른 이름은 --name)");
             return 1;
         }
+        PrintSuggestion(suggestion, path);
+        return 0;
+    }
+
+    // 만든 대상 설정의 요약(언어·범위·진입점 규칙 후보·알림)과 다음 명령
+    private static void PrintSuggestion(TargetSuggestion suggestion, string path)
+    {
+        var config = suggestion.Config;
         Console.WriteLine($"대상 {config.Name}: {config.Root}");
         var how = config.Language == "csharp" ? "언어 C# (Roslyn)" : $"컴파일 옵션: {config.Cpp.CompileFrom}";
         var ext = config.Language == "csharp" ? ".cs" : ".cpp";
@@ -211,7 +247,6 @@ internal static class CliMain
         }
         Console.WriteLine($"저장: {path}");
         Console.WriteLine($"분석: review-tool analyze \"{path}\"");
-        return 0;
     }
 
     // ReviewTool.slnx 가 있는 폴더. 없으면 현재 폴더.

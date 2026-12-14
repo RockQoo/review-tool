@@ -62,7 +62,13 @@ public sealed class McpServer(McpTools tools, TextReader input, TextWriter outpu
                 ? null
                 : Error(id, InvalidRequestCode, "method 가 없습니다");
         }
-        if (msg["method"] is not JsonValue m || !m.TryGetValue<string>(out var method))
+        return Dispatch(msg["method"], msg["params"] as JsonObject, hasId, id);
+    }
+
+    // method 가 있는 메시지: 요청이면 실행해 답하고, 알림이면 답하지 않는다(null)
+    private JsonObject? Dispatch(JsonNode? methodNode, JsonObject? parameters, bool hasId, JsonNode? id)
+    {
+        if (methodNode is not JsonValue m || !m.TryGetValue<string>(out var method))
         {
             return hasId ? Error(id, InvalidRequestCode, "method 는 문자열이어야 합니다") : null;
         }
@@ -71,14 +77,20 @@ public sealed class McpServer(McpTools tools, TextReader input, TextWriter outpu
             // 알림(notifications/initialized 등): 성공이든 실패든 답하지 않는다. 도구도 실행하지 않는다.
             return null;
         }
+        return Respond(id, method, parameters);
+    }
+
+    // id 가 있는 요청을 실행해 결과 또는 오류 응답을 만든다
+    private JsonObject Respond(JsonNode? id, string method, JsonObject? parameters)
+    {
         try
         {
             JsonNode result = method switch
             {
-                "initialize" => Initialize(msg["params"] as JsonObject),
+                "initialize" => Initialize(parameters),
                 "ping" => new JsonObject(),
                 "tools/list" => new JsonObject { ["tools"] = tools.List() },
-                "tools/call" => Call(msg["params"] as JsonObject),
+                "tools/call" => Call(parameters),
                 _ => throw new MethodNotFound(method),
             };
             return new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = result };

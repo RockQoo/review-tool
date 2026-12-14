@@ -35,6 +35,22 @@ internal static class Probe
             ["position"] = new System.Text.Json.Nodes.JsonObject { ["line"] = line, ["character"] = col },
         }, CancellationToken.None);
         Console.WriteLine("definition: " + definition?.ToJsonString());
+        PrintStderrTail(session);
+        await PrintOutgoingCallsAsync(session, file, line, col);
+        if (args.Length > SymbolQueryArgIndex)
+        {
+            var symbols = await session.WorkspaceSymbolAsync(args[SymbolQueryArgIndex], CancellationToken.None);
+            Console.WriteLine($"symbols ({symbols.Count}):");
+            foreach (var s in symbols.Take(MaxSymbolsShown))
+            {
+                Console.WriteLine("  " + s?.ToJsonString());
+            }
+        }
+        return 0;
+    }
+
+    private static void PrintStderrTail(ClangdSession session)
+    {
         lock (session.StderrTailLines)
         {
             foreach (var l in session.StderrTailLines.TakeLast(MaxStderrLinesShown))
@@ -42,6 +58,10 @@ internal static class Probe
                 Console.Error.WriteLine("clangd: " + l);
             }
         }
+    }
+
+    private static async Task PrintOutgoingCallsAsync(ClangdSession session, string file, Int32 line, Int32 col)
+    {
         var item = await session.PrepareCallHierarchyAsync(file, line, col, CancellationToken.None);
         Console.WriteLine("prepare: " + item?.ToJsonString());
         if (item is not null)
@@ -53,15 +73,5 @@ internal static class Probe
                 Console.WriteLine("  " + c?["to"]?.ToJsonString());
             }
         }
-        if (args.Length > SymbolQueryArgIndex)
-        {
-            var symbols = await session.WorkspaceSymbolAsync(args[SymbolQueryArgIndex], CancellationToken.None);
-            Console.WriteLine($"symbols ({symbols.Count}):");
-            foreach (var s in symbols.Take(MaxSymbolsShown))
-            {
-                Console.WriteLine("  " + s?.ToJsonString());
-            }
-        }
-        return 0;
     }
 }
