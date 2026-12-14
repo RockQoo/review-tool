@@ -1,5 +1,3 @@
-using System.Text;
-
 namespace ReviewTool.Core;
 
 public enum JourneyKind
@@ -46,7 +44,7 @@ public sealed class JourneyNode
 public sealed record JourneyResult(JourneyNode Upstream, JourneyNode Downstream, bool HasMessageData, Int32 Count);
 
 // 패킷 여정: 보낸 곳(이름 X) ↔ X 를 받는 곳을 이어 프로세스를 넘는 흐름을 만든다. 같은 프로세스 안은 호출 선을 따라간다.
-public sealed class Journey
+public sealed partial class Journey
 {
     public const Int32 MaxDepth = 6;
     public const Int32 MaxNodes = 300;
@@ -162,11 +160,7 @@ public sealed class Journey
             var id = pendingIds.Dequeue();
             if (id != start && IsStation(id))
             {
-                var pathIds = new List<string>();
-                for (var cur = id; cur is not null; cur = nextIds[cur])
-                {
-                    pathIds.Add(cur);
-                }
+                var pathIds = PathDown(nextIds, id);
                 // 여러 case 에서 같은 함수를 부르면 case 마다 따로(각각 다른 메시지로 들어온 길이다)
                 foreach (var site in _index.CallLines(id, pathIds[1]).Select(l => SiteAt(id, l))
                                            .DistinctBy(s => s?.Key))
@@ -184,6 +178,17 @@ public sealed class Journey
             }
         }
         return reachedPaths;
+    }
+
+    // id 에서 nextIds 를 따라 처음 함수까지(위에서 아래 순서)
+    private static List<string> PathDown(Dictionary<string, string?> nextIds, string id)
+    {
+        var pathIds = new List<string>();
+        for (var cur = id; cur is not null; cur = nextIds[cur])
+        {
+            pathIds.Add(cur);
+        }
+        return pathIds;
     }
 
     // 함수 주소만 넘긴 선(핸들러 등록)은 실행 흐름이 아니라 따라가지 않는다. 판정은 선마다 한 번만.
@@ -240,267 +245,5 @@ public sealed class Journey
         }
         pathIds.Reverse();
         return pathIds;
-    }
-
-    private JourneyNode Station(Rp rp, LinkInfo? info) => new()
-    {
-        Kind = JourneyKind.Station,
-        Key = rp.Key,
-        Channel = rp.Site?.Channel ?? "",
-        NodeId = rp.NodeId,
-        Process = _processes.Of(rp.NodeId),
-        ReceivedAt = rp.Site?.Site,
-        ReceivedHow = rp.Site?.How ?? "",
-        LinkKey = info?.Key ?? "",
-        SenderId = info?.Sender?.NodeId,
-        SentAt = info?.Sender?.Site,
-        SentHow = info?.Sender?.How ?? "",
-        SenderProcess = info?.Sender is { } s ? _processes.Of(s.NodeId) : "",
-        PathIds = info?.PathIds ?? [],
-    };
-
-    private sealed record LinkInfo(string Key, MessageSite? Sender, IReadOnlyList<string> PathIds);
-
-    private JourneyNode Marker(JourneyKind kind, Rp? rp, LinkInfo? info) => CountMarker(new()
-    {
-        Kind = kind,
-        Key = rp?.Key ?? "",
-        NodeId = rp?.NodeId ?? info?.Sender?.NodeId ?? "",
-        Process = rp is not null ? _processes.Of(rp.NodeId) : "",
-        LinkKey = info?.Key ?? "",
-        SenderId = info?.Sender?.NodeId,
-        SentAt = info?.Sender?.Site,
-        SentHow = info?.Sender?.How ?? "",
-        SenderProcess = info?.Sender is { } s ? _processes.Of(s.NodeId) : "",
-        PathIds = info?.PathIds ?? [],
-    });
-
-    private JourneyNode CountMarker(JourneyNode marker)
-    {
-        _count++;
-        return marker;
-    }
-
-    // 자식 하나를 더한다. 전체 상한을 넘었으면 "자름" 하나만 남기고 false(형제 탐색을 멈춘다).
-    private bool Add(JourneyNode parent, Func<JourneyNode> make)
-    {
-        if (_count >= MaxNodes)
-        {
-            if (parent.Children.LastOrDefault()?.Kind != JourneyKind.Cut)
-            {
-                parent.Children.Add(new JourneyNode { Kind = JourneyKind.Cut });
-            }
-            return false;
-        }
-        parent.Children.Add(make());
-        return true;
-    }
-
-    // 이 이름을 직접 보낸 곳을 펼치는 수
-    private const Int32 MaxDirectSenders = 12;
-
-    private JourneyNode BuildUp(Rp rp, LinkInfo? info, HashSet<string> onPathIds, Int32 depth,
-                                HashSet<string> expandedIds)
-    {
-        _count++;
-        var station = Station(rp, info);
-        if (!expandedIds.Add(rp.Id))
-        {
-            return Marker(JourneyKind.Repeat, rp, info);
-        }
-        if (depth >= MaxDepth || _count >= MaxNodes)
-        {
-            station.Children.Add(Marker(JourneyKind.Cut, null, null));
-            return station;
-        }
-        // 1) 이 이름을 직접 보낸 곳(클라이언트 도구·다른 프로세스)
-        var senders = rp.Site is { Key.Length: > 0 } site
-            ? _keySends.GetValueOrDefault((site.Channel, site.Key)) ?? []
-            : [];
-        foreach (var s in senders.GroupBy(s => s.NodeId).Select(nodeSenders => nodeSenders.First())
-                     .Take(MaxDirectSenders))
-        {
-            foreach (var (p, pathIds) in AboveOrSelf(s.NodeId, s.Site.Line))
-            {
-                var childInfo = new LinkInfo(rp.Key, s, pathIds);
-                if (!Add(station, () => onPathIds.Contains(p.Id)
-                        ? Marker(JourneyKind.Repeat, p, childInfo)
-                        : BuildUp(p, childInfo, [.. onPathIds, rp.Id], depth + 1, expandedIds)))
-                {
-                    return station;
-                }
-            }
-        }
-        // 2) 같은 프로세스에서 이 함수를 부르는 받는 곳(중계 봉투를 연 곳 등). 보낸 곳이 따로 있으면
-        //    이름 있는 받는 곳만(이름 없는 네트워크 수신 함수까지 늘어놓으면 같은 길이 두 번 보인다).
-        foreach (var (p, pathIds) in Above(rp.NodeId))
-        {
-            if (senders.Count > 0 && p.Key.Length == 0)
-            {
-                continue;
-            }
-            var childInfo = new LinkInfo("", null, pathIds);
-            if (!Add(station, () => onPathIds.Contains(p.Id)
-                    ? Marker(JourneyKind.Repeat, p, childInfo)
-                    : BuildUp(p, childInfo, [.. onPathIds, rp.Id], depth + 1, expandedIds)))
-            {
-                return station;
-            }
-        }
-        if (station.Children.Count == 0)
-        {
-            station.Children.Add(Marker(JourneyKind.Origin, rp, null));
-        }
-        return station;
-    }
-
-    // 이 함수 아래에서 보내는 곳을 따라가는 수
-    private const Int32 MaxSendsFollowed = 30;
-
-    private JourneyNode BuildDown(Rp rp, LinkInfo? info, HashSet<string> onPathIds, Int32 depth,
-                                  HashSet<string> expandedIds)
-    {
-        _count++;
-        var station = Station(rp, info);
-        if (!expandedIds.Add(rp.Id))
-        {
-            return Marker(JourneyKind.Repeat, rp, info);
-        }
-        if (depth >= MaxDepth || _count >= MaxNodes)
-        {
-            station.Children.Add(Marker(JourneyKind.Cut, null, null));
-            return station;
-        }
-        var (orderedIds, parents) = Reach(rp);
-        var range = CaseRange(rp);
-        var sends = new List<MessageSite>();
-        foreach (var id in orderedIds)
-        {
-            foreach (var s in _nodeSends.GetValueOrDefault(id) ?? [])
-            {
-                if (id == rp.NodeId && range is { } r && (s.Site.Line < r.From || s.Site.Line > r.To))
-                {
-                    continue;
-                }
-                if (!sends.Any(x => x.NodeId == s.NodeId && x.Key == s.Key))
-                {
-                    sends.Add(s);
-                }
-            }
-        }
-        foreach (var s in sends.Take(MaxSendsFollowed))
-        {
-            var pathIds = PathTo(parents, s.NodeId);
-            var childInfo = new LinkInfo(s.Key, s, pathIds);
-            var receivers = _keyReceivers.GetValueOrDefault((s.Channel, s.Key)) ?? [];
-            if (receivers.Count == 0)
-            {
-                if (!Add(station, () => Marker(JourneyKind.Exit, null, childInfo)))
-                {
-                    return station;
-                }
-                continue;
-            }
-            foreach (var r in receivers)
-            {
-                var next = new Rp(r.NodeId, r);
-                if (!Add(station, () => onPathIds.Contains(next.Id)
-                        ? Marker(JourneyKind.Repeat, next, childInfo)
-                        : BuildDown(next, childInfo, [.. onPathIds, rp.Id], depth + 1, expandedIds)))
-                {
-                    return station;
-                }
-            }
-        }
-        return station;
-    }
-
-    // ---- 문장 ----
-
-    public string StationText(JourneyNode n)
-    {
-        var name = _graph.Nodes.TryGetValue(n.NodeId, out var node) ? node.Name : n.NodeId;
-        var where = n.ReceivedAt is { } at ? $" ({at}{(n.ReceivedHow.Length > 0 ? ", " + n.ReceivedHow : "")})" : "";
-        var what = n.Key.Length > 0 ? $"{n.Key} 받음" : IsRaw(n.NodeId) ? "이름 없는 진입점(네트워크 수신 함수·main 등)" : "함수 전체";
-        return $"{Proc(n.Process)}{name} — {what}{where}";
-    }
-
-    public string LinkText(JourneyNode n)
-    {
-        if (n.SenderId is null)
-        {
-            return n.PathIds.Count > 1 ? $"안쪽 호출로 이어짐: {PathText(n.PathIds)}" : "";
-        }
-        var sender = _graph.Nodes.TryGetValue(n.SenderId, out var s) ? s.Name : n.SenderId;
-        var how = n.SentHow == "변수 타입" ? ", 변수 타입으로 추정" : "";
-        return $"{Proc(n.SenderProcess)}{sender} 가 {n.LinkKey} 를 보냄 ({n.SentAt}{how})";
-    }
-
-    public string PathText(IReadOnlyList<string> pathIds) => string.Join(" → ",
-        pathIds.Select(id => _graph.Nodes.TryGetValue(id, out var x) ? TraceQueries.ShortName(x.Name) : "?"));
-
-    private string Proc(string process) => _processes.Names.Count == 0 ? "" : $"[{ProcessMap.Display(process)}] ";
-
-    public static string OriginText(JourneyNode n) => n.Key.Length > 0
-        ? $"{n.Key} 를 보내는 곳을 분석한 함수 안에서 찾지 못함 (클라이언트·툴·다른 저장소이거나 흐름 밖 함수)"
-        : "더 거슬러 올라갈 수 없음 (이름 없는 진입점: 네트워크 수신 함수면 보낸 쪽은 분석 범위 밖, main 이면 시작점)";
-
-    public string ExitText(JourneyNode n)
-    {
-        var sender = n.SenderId is not null && _graph.Nodes.TryGetValue(n.SenderId, out var s) ? s.Name : "?";
-        return $"{Proc(n.SenderProcess)}{sender} 가 {n.LinkKey} 를 보냄 ({n.SentAt}) → 받는 곳을 찾지 못함 (클라이언트 등 분석 범위 밖)";
-    }
-
-    // MCP·문맥 복사용 텍스트
-    public string ToText(JourneyResult result, string title)
-    {
-        var sb = new StringBuilder();
-        sb.Append("# 패킷 여정: ").Append(title).Append("\n\n");
-        if (!result.HasMessageData)
-        {
-            sb.Append("이 분석 결과에는 메시지 정보가 없습니다. 재분석하면 여정이 보입니다.\n");
-            return sb.ToString();
-        }
-        sb.Append("## 여기까지 오는 길 (아래로 갈수록 앞 단계)\n\n");
-        Write(sb, result.Upstream, 0, isUpward: true);
-        sb.Append("\n## 여기서 나가는 길\n\n");
-        Write(sb, result.Downstream, 0, isUpward: false);
-        sb.Append("\n## 이 결과가 보여 주지 못하는 것\n\n");
-        foreach (var l in Limits)
-        {
-            sb.Append("- ").Append(l).Append('\n');
-        }
-        return sb.ToString();
-    }
-
-    private void Write(StringBuilder sb, JourneyNode n, Int32 depth, bool isUpward)
-    {
-        var pad = new string(' ', depth * 2);
-        switch (n.Kind)
-        {
-            case JourneyKind.Station:
-                sb.Append(pad).Append("- ").Append(StationText(n)).Append('\n');
-                if (LinkText(n) is { Length: > 0 } link)
-                {
-                    sb.Append(pad).Append("  ").Append(isUpward ? "↑ " : "↓ ").Append(link).Append('\n');
-                }
-                break;
-            case JourneyKind.Origin:
-                sb.Append(pad).Append("- (시작) ").Append(OriginText(n)).Append('\n');
-                break;
-            case JourneyKind.Exit:
-                sb.Append(pad).Append("- (끝) ").Append(ExitText(n)).Append('\n');
-                break;
-            case JourneyKind.Repeat:
-                sb.Append(pad).Append("- ").Append(StationText(n)).Append(" (위에서 펼침)\n");
-                break;
-            case JourneyKind.Cut:
-                sb.Append(pad).Append("- … (깊이·개수 제한에서 자름)\n");
-                break;
-        }
-        foreach (var c in n.Children)
-        {
-            Write(sb, c, depth + 1, isUpward);
-        }
     }
 }

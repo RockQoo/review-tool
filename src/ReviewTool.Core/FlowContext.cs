@@ -29,6 +29,43 @@ public static class FlowContext
             return "(선택한 흐름이 없습니다)\n";
         }
 
+        AppendHeader(sb, graph, nodes);
+        var changedFiles = options.ChangedFiles is { Count: > 0 } givenFiles
+            ? new HashSet<string>(givenFiles, StringComparer.OrdinalIgnoreCase)
+            : null;
+        var fence = graph.Language switch { "cpp" => "cpp", "csharp" => "csharp", _ => "" };
+        var notes = new List<string>();
+
+        for (var i = 0; i < nodes.Count; i++)
+        {
+            AppendNode(sb, graph, index, options, nodes, i, changedFiles, fence, notes);
+        }
+
+        AppendLimits(sb, graph, notes);
+        return sb.ToString();
+    }
+
+    // 경로의 i 번째 함수 한 칸
+    private static void AppendNode(StringBuilder sb, TraceGraph graph, TraceIndex index, Options options,
+                                   List<TraceNode> nodes, Int32 i, HashSet<string>? changedFiles, string fence,
+                                   List<string> notes)
+    {
+        var n = nodes[i];
+        AppendNodeHead(sb, index, nodes, i, changedFiles);
+        if (n.Kind == NodeKind.External)
+        {
+            sb.Append("(분석 범위 밖 함수라 코드 없음)\n\n");
+            return;
+        }
+        if (options.ShouldIncludeCode)
+        {
+            AppendCode(sb, graph, index, nodes, i, fence);
+        }
+        AppendNodeTail(sb, n, notes);
+    }
+
+    private static void AppendHeader(StringBuilder sb, TraceGraph graph, List<TraceNode> nodes)
+    {
         var entry = graph.EntryPoints.FirstOrDefault(e => e.NodeId == nodes[0].Id);
         sb.Append("# 흐름: ").Append(entry?.Label ?? nodes[0].Name);
         if (nodes.Count > 1)
@@ -47,71 +84,77 @@ public static class FlowContext
         }
         sb.Append("- 경로: ").Append(string.Join(" → ", nodes.Select(n => TraceQueries.ShortName(n.Name))))
             .Append("\n\n");
+    }
 
-        var changedFiles = options.ChangedFiles is { Count: > 0 } givenFiles
-            ? new HashSet<string>(givenFiles, StringComparer.OrdinalIgnoreCase)
-            : null;
-        var fence = graph.Language switch { "cpp" => "cpp", "csharp" => "csharp", _ => "" };
-        var notes = new List<string>();
-
-        for (var i = 0; i < nodes.Count; i++)
+    // 함수 제목, 앞 함수에서의 호출 근거, 분석 뒤 바뀐 파일 경고
+    private static void AppendNodeHead(StringBuilder sb, TraceIndex index, List<TraceNode> nodes, Int32 i,
+                                       HashSet<string>? changedFiles)
+    {
+        var n = nodes[i];
+        sb.Append("## ").Append(i + 1).Append(". ").Append(n.Name);
+        if (n.Kind != NodeKind.External)
         {
-            var n = nodes[i];
-            sb.Append("## ").Append(i + 1).Append(". ").Append(n.Name);
-            if (n.Kind != NodeKind.External)
-            {
-                sb.Append("  (").Append(n.File).Append(':').Append(n.StartLine).Append('-').Append(n.EndLine)
-                    .Append(')');
-            }
-            sb.Append('\n');
-
-            if (i > 0)
-            {
-                var edge = index.ChildrenOf(nodes[i - 1].Id).FirstOrDefault(e => e.To == n.Id);
-                var lines = index.CallLines(nodes[i - 1].Id, n.Id).ToList();
-                sb.Append("호출 근거: ").Append(nodes[i - 1].File).Append(':')
-                  .Append(lines.Count > 0 ? string.Join(",", lines) : "?");
-                if (edge is not null && TraceQueries.IsGuess(edge))
-                {
-                    sb.Append(" — **추정 연결**(").Append(edge.Resolution).Append("): ")
-                        .Append(TraceQueries.ResolutionHint(edge.Resolution));
-                }
-                sb.Append('\n');
-            }
-            if (changedFiles?.Contains(n.File) == true)
-            {
-                sb.Append("> 주의: 이 파일은 분석 뒤 바뀌었다. 아래 코드·줄 번호는 분석 당시 것이다.\n");
-            }
-
-            if (n.Kind == NodeKind.External)
-            {
-                sb.Append("(분석 범위 밖 함수라 코드 없음)\n\n");
-                continue;
-            }
-            if (options.ShouldIncludeCode)
-            {
-                var nextCallLines = i + 1 < nodes.Count ? index.CallLines(n.Id, nodes[i + 1].Id).ToHashSet() : null;
-                sb.Append("```").Append(fence).Append('\n')
-                  .Append(TraceQueries.NumberedCode(graph, index, n, nextCallLines))
-                  .Append("```\n");
-                if (nextCallLines is { Count: > 0 })
-                {
-                    sb.Append("(`>` 표시 줄이 다음 함수를 부르는 곳)\n");
-                }
-            }
-            if (n.Stop is { } stop && stop != StopReason.External)
-            {
-                notes.Add($"{n.Name}: {TraceQueries.StopText(stop)}");
-            }
-            if (n.Implementations.Count > 0)
-            {
-                sb.Append("구현 후보(추정): ")
-                  .Append(string.Join(", ", n.Implementations.Select(im => $"{im.Name} ({im.File}:{im.Line})")))
-                  .Append('\n');
-            }
-            sb.Append('\n');
+            sb.Append("  (").Append(n.File).Append(':').Append(n.StartLine).Append('-').Append(n.EndLine)
+                .Append(')');
         }
+        sb.Append('\n');
 
+        if (i > 0)
+        {
+            AppendCallEvidence(sb, index, nodes[i - 1], n);
+        }
+        if (changedFiles?.Contains(n.File) == true)
+        {
+            sb.Append("> 주의: 이 파일은 분석 뒤 바뀌었다. 아래 코드·줄 번호는 분석 당시 것이다.\n");
+        }
+    }
+
+    private static void AppendCallEvidence(StringBuilder sb, TraceIndex index, TraceNode caller, TraceNode n)
+    {
+        var edge = index.ChildrenOf(caller.Id).FirstOrDefault(e => e.To == n.Id);
+        var lines = index.CallLines(caller.Id, n.Id).ToList();
+        sb.Append("호출 근거: ").Append(caller.File).Append(':')
+          .Append(lines.Count > 0 ? string.Join(",", lines) : "?");
+        if (edge is not null && TraceQueries.IsGuess(edge))
+        {
+            sb.Append(" — **추정 연결**(").Append(edge.Resolution).Append("): ")
+                .Append(TraceQueries.ResolutionHint(edge.Resolution));
+        }
+        sb.Append('\n');
+    }
+
+    private static void AppendCode(StringBuilder sb, TraceGraph graph, TraceIndex index, List<TraceNode> nodes,
+                                   Int32 i, string fence)
+    {
+        var n = nodes[i];
+        var nextCallLines = i + 1 < nodes.Count ? index.CallLines(n.Id, nodes[i + 1].Id).ToHashSet() : null;
+        sb.Append("```").Append(fence).Append('\n')
+          .Append(TraceQueries.NumberedCode(graph, index, n, nextCallLines))
+          .Append("```\n");
+        if (nextCallLines is { Count: > 0 })
+        {
+            sb.Append("(`>` 표시 줄이 다음 함수를 부르는 곳)\n");
+        }
+    }
+
+    // 멈춘 이유는 notes 로 모으고, 구현 후보를 적는다
+    private static void AppendNodeTail(StringBuilder sb, TraceNode n, List<string> notes)
+    {
+        if (n.Stop is { } stop && stop != StopReason.External)
+        {
+            notes.Add($"{n.Name}: {TraceQueries.StopText(stop)}");
+        }
+        if (n.Implementations.Count > 0)
+        {
+            sb.Append("구현 후보(추정): ")
+              .Append(string.Join(", ", n.Implementations.Select(im => $"{im.Name} ({im.File}:{im.Line})")))
+              .Append('\n');
+        }
+        sb.Append('\n');
+    }
+
+    private static void AppendLimits(StringBuilder sb, TraceGraph graph, List<string> notes)
+    {
         sb.Append("## 이 자료가 보여 주지 못하는 것\n");
         foreach (var note in notes)
         {
@@ -129,7 +172,6 @@ public static class FlowContext
         {
             sb.Append("- ").Append(l).Append('\n');
         }
-        return sb.ToString();
     }
 
     public static readonly string[] Limits =
