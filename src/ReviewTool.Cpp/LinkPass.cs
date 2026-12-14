@@ -22,6 +22,21 @@ internal static partial class LinkPass
     // "public Network::IPacketHandler, private Base<T>" -> [IPacketHandler, Base]
     internal static IEnumerable<string> BaseNames(string bases)
     {
+        foreach (var raw in SplitBaseList(bases))
+        {
+            var p = Regex.Replace(raw, @"<.*>", "", RegexOptions.Singleline);
+            p = Regex.Replace(p, @"\b(public|protected|private|virtual)\b", "").Trim();
+            var name = p.Split("::").Last().Trim();
+            if (Regex.IsMatch(name, @"^[A-Za-z_]\w*$"))
+            {
+                yield return name;
+            }
+        }
+    }
+
+    // 부모 목록을 템플릿 인자(< >) 밖의 쉼표로 나눈다.
+    private static List<string> SplitBaseList(string bases)
+    {
         var depth = 0;
         var start = 0;
         var parts = new List<string>();
@@ -41,16 +56,7 @@ internal static partial class LinkPass
                 depth--;
             }
         }
-        foreach (var raw in parts)
-        {
-            var p = Regex.Replace(raw, @"<.*>", "", RegexOptions.Singleline);
-            p = Regex.Replace(p, @"\b(public|protected|private|virtual)\b", "").Trim();
-            var name = p.Split("::").Last().Trim();
-            if (Regex.IsMatch(name, @"^[A-Za-z_]\w*$"))
-            {
-                yield return name;
-            }
-        }
+        return parts;
     }
 
     // 등록 줄에서 &C::H 앞에 있는 호출의 받는 쪽: "dispatcher_.Register(this, &C::H)" -> dispatcher_
@@ -69,9 +75,7 @@ internal static partial class LinkPass
         {
             return 0;
         }
-        var dispatch = new Regex(config.DispatchCall);
-        var dispatchEdges =
-            graph.Edges.Where(e => graph.Nodes.TryGetValue(e.To, out var n) && dispatch.IsMatch(n.Name)).ToList();
+        var dispatchEdges = DispatchEdges(graph, new Regex(config.DispatchCall));
         var existingEdges = graph.Edges.Select(e => (e.From, e.To)).ToHashSet();
         var linked = 0;
         foreach (var edge in dispatchEdges)
@@ -84,29 +88,41 @@ internal static partial class LinkPass
                 {
                     continue;
                 }
-                var receiver = ReceiverBefore(lines[site.Line - 1], method);
-                if (receiver is null)
+                if (ReceiverBefore(lines[site.Line - 1], method) is { } receiver)
                 {
-                    continue;
-                }
-                foreach (var reg in registrations.Where(r => r.Receiver == receiver &&
-                                                             string.Equals(r.RelativeFile, site.File,
-                                                                 StringComparison.OrdinalIgnoreCase)))
-                {
-                    if (!existingEdges.Add((edge.From, reg.HandlerNodeId)))
-                    {
-                        continue;
-                    }
-                    graph.Edges.Add(new TraceEdge
-                    {
-                        From = edge.From,
-                        To = reg.HandlerNodeId,
-                        Resolution = "Registration",
-                        CallSites = [new SourceRef { File = site.File, Line = site.Line, Column = site.Column }],
-                    });
-                    linked++;
+                    linked += LinkRegisteredHandlers(graph, edge, site, receiver, registrations, existingEdges);
                 }
             }
+        }
+        return linked;
+    }
+
+    // 디스패치 함수(이름이 설정 dispatchCall 에 맞는 노드)로 가는 호출 선들
+    private static List<TraceEdge> DispatchEdges(TraceGraph graph, Regex dispatch) =>
+        graph.Edges.Where(e => graph.Nodes.TryGetValue(e.To, out var n) && dispatch.IsMatch(n.Name)).ToList();
+
+    // 디스패치 호출 한 곳(site)에서, 같은 파일·같은 받는 쪽에 등록된 핸들러로 선을 잇는다. 새로 이은 수를 돌려준다.
+    private static Int32 LinkRegisteredHandlers(TraceGraph graph, TraceEdge edge, SourceRef site, string receiver,
+                                                IReadOnlyList<Registration> registrations,
+                                                HashSet<(string From, string To)> existingEdges)
+    {
+        var linked = 0;
+        foreach (var reg in registrations.Where(r => r.Receiver == receiver &&
+                                                     string.Equals(r.RelativeFile, site.File,
+                                                         StringComparison.OrdinalIgnoreCase)))
+        {
+            if (!existingEdges.Add((edge.From, reg.HandlerNodeId)))
+            {
+                continue;
+            }
+            graph.Edges.Add(new TraceEdge
+            {
+                From = edge.From,
+                To = reg.HandlerNodeId,
+                Resolution = "Registration",
+                CallSites = [new SourceRef { File = site.File, Line = site.Line, Column = site.Column }],
+            });
+            linked++;
         }
         return linked;
     }
@@ -124,8 +140,41 @@ internal static partial class LinkPass
         {
             return 0;
         }
+        var derivedClasses = DerivedClassMap(config, filter, readLines);
+        var found = 0;
+        foreach (var node in targets)
+        {
+            var parts = node.Name.Split("::");
+            var method = parts[^1];
+            var cls = parts[^2];
+            foreach (var d in Descendants(cls, derivedClasses).Order())
+            {
+                if (await SymbolsNamedAsync(session, $"{d}::{method}", ct) is { } symbols)
+                {
+                    found += AddImplementations(config, node, d, method, symbols, readLines);
+                }
+            }
+        }
+        return found;
+    }
 
-        // 클래스 → 직접 상속한 클래스들 (소스 텍스트의 class X : public Y)
+    // 색인에서 이름으로 심볼을 찾는다. 요청이 실패하면 null(그 클래스는 건너뛴다).
+    private static async Task<JsonArray?> SymbolsNamedAsync(ClangdSession session, string query, CancellationToken ct)
+    {
+        try
+        {
+            return await session.WorkspaceSymbolAsync(query, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return null;
+        }
+    }
+
+    // 클래스 → 직접 상속한 클래스들 (소스 텍스트의 class X : public Y)
+    private static Dictionary<string, HashSet<string>> DerivedClassMap(TargetConfig config, Func<string, bool> filter,
+                                                                       Func<string, string[]> readLines)
+    {
         var derivedClasses = new Dictionary<string, HashSet<string>>();
         foreach (var file in SourceFiles.Enumerate(config.Root, SourceFiles.IsCode, config.ExcludePatterns))
         {
@@ -143,65 +192,64 @@ internal static partial class LinkPass
                 }
             }
         }
+        return derivedClasses;
+    }
 
-        var found = 0;
-        foreach (var node in targets)
+    // 상속한 클래스 전부(손자 클래스까지)
+    private static HashSet<string> Descendants(string cls, Dictionary<string, HashSet<string>> derivedClasses)
+    {
+        var classes = new HashSet<string>();
+        var pendingClasses = new Queue<string>([cls]);
+        while (pendingClasses.Count > 0)
         {
-            var parts = node.Name.Split("::");
-            var method = parts[^1];
-            var cls = parts[^2];
-            // 손자 클래스까지
-            var classes = new HashSet<string>();
-            var pendingClasses = new Queue<string>([cls]);
-            while (pendingClasses.Count > 0)
+            foreach (var d in derivedClasses.GetValueOrDefault(pendingClasses.Dequeue()) ?? [])
             {
-                foreach (var d in derivedClasses.GetValueOrDefault(pendingClasses.Dequeue()) ?? [])
+                if (classes.Add(d))
                 {
-                    if (classes.Add(d))
-                    {
-                        pendingClasses.Enqueue(d);
-                    }
-                }
-            }
-            foreach (var d in classes.Order())
-            {
-                JsonArray symbols;
-                try
-                {
-                    symbols = await session.WorkspaceSymbolAsync($"{d}::{method}", ct);
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    continue;
-                }
-                foreach (var s in symbols.OfType<JsonObject>())
-                {
-                    var container = s["containerName"]?.GetValue<string>() ?? "";
-                    if (s["name"]?.GetValue<string>() != method ||
-                        !(container == d || container.EndsWith("::" + d, StringComparison.Ordinal)))
-                    {
-                        continue;
-                    }
-                    var loc = s["location"]!;
-                    var path = PathUri.ToPath(loc["uri"]!.GetValue<string>());
-                    var line0 = loc["range"]!["start"]!["line"]!.GetValue<Int32>();
-                    var col = loc["range"]!["start"]!["character"]!.GetValue<Int32>();
-                    var rel = Path.GetRelativePath(config.Root, path).Replace('\\', '/');
-                    if (rel.StartsWith("..", StringComparison.Ordinal) ||
-                        !FunctionBody.Find(readLines(path), line0, col).HasBody)
-                    {
-                        continue;
-                    }
-                    if (node.Implementations.All(i => i.File != rel || i.Line != line0 + 1))
-                    {
-                        node.Implementations.Add(
-                            new ImplementationRef { Name = $"{d}::{method}", File = rel, Line = line0 + 1 });
-                        found++;
-                    }
+                    pendingClasses.Enqueue(d);
                 }
             }
         }
+        return classes;
+    }
+
+    // 색인 심볼 중 클래스 d 의 method 정의(본문 있음, 범위 안)를 노드의 구현 후보로 더한다. 새로 더한 수를 돌려준다.
+    private static Int32 AddImplementations(TargetConfig config, TraceNode node, string d, string method,
+                                            JsonArray symbols, Func<string, string[]> readLines)
+    {
+        var found = 0;
+        foreach (var s in symbols.OfType<JsonObject>())
+        {
+            var container = s["containerName"]?.GetValue<string>() ?? "";
+            if (s["name"]?.GetValue<string>() != method ||
+                !(container == d || container.EndsWith("::" + d, StringComparison.Ordinal)))
+            {
+                continue;
+            }
+            var (path, line0, col) = LocationOf(s);
+            var rel = Path.GetRelativePath(config.Root, path).Replace('\\', '/');
+            if (rel.StartsWith("..", StringComparison.Ordinal) ||
+                !FunctionBody.Find(readLines(path), line0, col).HasBody)
+            {
+                continue;
+            }
+            if (node.Implementations.All(i => i.File != rel || i.Line != line0 + 1))
+            {
+                node.Implementations.Add(
+                    new ImplementationRef { Name = $"{d}::{method}", File = rel, Line = line0 + 1 });
+                found++;
+            }
+        }
         return found;
+    }
+
+    // 색인 심볼의 위치(경로, 0부터 센 줄·열)
+    private static (string Path, Int32 Line0, Int32 Col) LocationOf(JsonObject symbol)
+    {
+        var loc = symbol["location"]!;
+        var start = loc["range"]!["start"]!;
+        return (PathUri.ToPath(loc["uri"]!.GetValue<string>()), start["line"]!.GetValue<Int32>(),
+                start["character"]!.GetValue<Int32>());
     }
 
     [GeneratedRegex(@"\b(?:class|struct)\s+(?:\w+\s+)*?(?<name>[A-Za-z_]\w*)(?:\s+final)?\s*:(?!:)" +

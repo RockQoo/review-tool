@@ -73,14 +73,7 @@ public sealed class LspClient : IAsyncDisposable
         _pendingRequests[id] = tcs;
         try
         {
-            var message = new JsonObject
-            {
-                ["jsonrpc"] = "2.0",
-                ["id"] = id,
-                ["method"] = method,
-                ["params"] = parameters,
-            };
-            await WriteAsync(message, linked.Token);
+            await WriteAsync(RequestMessage(id, method, parameters), linked.Token);
             await using (linked.Token.Register(() => tcs.TrySetCanceled(linked.Token)))
             {
                 return await tcs.Task;
@@ -96,6 +89,14 @@ public sealed class LspClient : IAsyncDisposable
             _pendingRequests.TryRemove(id, out _);
         }
     }
+
+    private static JsonObject RequestMessage(Int64 id, string method, JsonNode? parameters) => new()
+    {
+        ["jsonrpc"] = "2.0",
+        ["id"] = id,
+        ["method"] = method,
+        ["params"] = parameters,
+    };
 
     public Task NotifyAsync(string method, JsonNode? parameters, CancellationToken cancellationToken)
     {
@@ -151,13 +152,19 @@ public sealed class LspClient : IAsyncDisposable
         }
         finally
         {
-            foreach (var tcs in _pendingRequests.Values)
-            {
-                tcs.TrySetException(new IOException("언어 서버 연결이 끊김"));
-            }
+            FailPendingRequests();
         }
     }
 
+    private void FailPendingRequests()
+    {
+        foreach (var tcs in _pendingRequests.Values)
+        {
+            tcs.TrySetException(new IOException("언어 서버 연결이 끊김"));
+        }
+    }
+
+    // 머리글을 빈 줄까지 읽어 Content-Length 를 돌려준다. 스트림이 끝나면 -1.
     private async Task<Int32> ReadHeaderAsync(CancellationToken token)
     {
         var length = -1;
@@ -171,29 +178,28 @@ public sealed class LspClient : IAsyncDisposable
                 return -1;
             }
             var c = (char)nextBytes[0];
-            if (c == '\n')
-            {
-                var text = line.ToString().TrimEnd('\r');
-                line.Clear();
-                if (text.Length == 0)
-                {
-                    if (length >= 0)
-                    {
-                        return length;
-                    }
-                    continue;
-                }
-                const string prefix = "Content-Length:";
-                if (text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-                {
-                    length = Int32.Parse(text[prefix.Length..].Trim(), CultureInfo.InvariantCulture);
-                }
-            }
-            else
+            if (c != '\n')
             {
                 line.Append(c);
+                continue;
             }
+            var text = line.ToString().TrimEnd('\r');
+            line.Clear();
+            if (text.Length == 0 && length >= 0)
+            {
+                return length;
+            }
+            length = ContentLengthOr(text, length);
         }
+    }
+
+    // 머리글 한 줄이 Content-Length 면 그 값, 아니면 지금 값 그대로.
+    private static Int32 ContentLengthOr(string text, Int32 length)
+    {
+        const string prefix = "Content-Length:";
+        return text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+            ? Int32.Parse(text[prefix.Length..].Trim(), CultureInfo.InvariantCulture)
+            : length;
     }
 
     private void Dispatch(JsonNode? message)
@@ -207,38 +213,48 @@ public sealed class LspClient : IAsyncDisposable
 
         if (method is null && hasId)
         {
-            // 응답
-            var id = idNode!.GetValue<Int64>();
-            if (_pendingRequests.TryGetValue(id, out var tcs))
-            {
-                if (obj["error"] is JsonNode error)
-                {
-                    tcs.TrySetException(new LspException(error["message"]?.GetValue<string>() ?? error.ToJsonString()));
-                }
-                else
-                {
-                    tcs.TrySetResult(obj["result"]);
-                }
-            }
+            CompleteRequest(obj, idNode!);
             return;
         }
 
         if (method is not null && hasId)
         {
-            // 서버가 보낸 요청: 진행률 토큰 생성, 설정 조회 등. 답하지 않으면 서버가 기다린다.
-            var reply = new JsonObject
-            {
-                ["jsonrpc"] = "2.0",
-                ["id"] = idNode!.DeepClone(),
-                ["result"] = null,
-            };
-            _ = WriteAsync(reply, CancellationToken.None);
+            ReplyEmpty(idNode!);
             return;
         }
 
         if (method is not null)
         {
             Notification?.Invoke(method, obj["params"]);
+        }
+    }
+
+    // 서버가 보낸 요청: 진행률 토큰 생성, 설정 조회 등. 답하지 않으면 서버가 기다린다. 빈 결과로 답한다.
+    private void ReplyEmpty(JsonNode idNode)
+    {
+        var reply = new JsonObject
+        {
+            ["jsonrpc"] = "2.0",
+            ["id"] = idNode.DeepClone(),
+            ["result"] = null,
+        };
+        _ = WriteAsync(reply, CancellationToken.None);
+    }
+
+    // 응답: 기다리는 요청을 결과나 오류로 끝낸다.
+    private void CompleteRequest(JsonObject obj, JsonNode idNode)
+    {
+        var id = idNode.GetValue<Int64>();
+        if (_pendingRequests.TryGetValue(id, out var tcs))
+        {
+            if (obj["error"] is JsonNode error)
+            {
+                tcs.TrySetException(new LspException(error["message"]?.GetValue<string>() ?? error.ToJsonString()));
+            }
+            else
+            {
+                tcs.TrySetResult(obj["result"]);
+            }
         }
     }
 
@@ -251,17 +267,7 @@ public sealed class LspClient : IAsyncDisposable
         {
             if (!_process.HasExited)
             {
-                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(ShutdownTimeoutSeconds));
-                try
-                {
-                    await RequestAsync("shutdown", null, cts.Token, TimeSpan.FromSeconds(ShutdownTimeoutSeconds));
-                    await NotifyAsync("exit", null, cts.Token);
-                    await _process.WaitForExitAsync(cts.Token);
-                }
-                catch (Exception)
-                {
-                    // 정상 종료를 못 하면 아래에서 끝낸다
-                }
+                await TryShutdownAsync();
             }
         }
         finally
@@ -281,6 +287,22 @@ public sealed class LspClient : IAsyncDisposable
             _process.Dispose();
             _readerCts.Dispose();
             _writeLock.Dispose();
+        }
+    }
+
+    // shutdown·exit 로 정상 종료를 시도한다. 못 하면 DisposeAsync 가 프로세스를 끝낸다.
+    private async Task TryShutdownAsync()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(ShutdownTimeoutSeconds));
+        try
+        {
+            await RequestAsync("shutdown", null, cts.Token, TimeSpan.FromSeconds(ShutdownTimeoutSeconds));
+            await NotifyAsync("exit", null, cts.Token);
+            await _process.WaitForExitAsync(cts.Token);
+        }
+        catch (Exception)
+        {
+            // 정상 종료를 못 하면 아래에서 끝낸다
         }
     }
 }

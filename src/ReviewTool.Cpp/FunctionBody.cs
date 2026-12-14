@@ -2,6 +2,7 @@ namespace ReviewTool.Cpp;
 
 // clangd 의 호출 계층은 함수 "이름" 위치만 준다. 본문 범위는 소스를 직접 읽어 중괄호 짝으로 찾는다.
 // 완전한 C++ 파서가 아니라 화면에 코드를 보여 주기 위한 근사치다. 문자열·문자·주석은 건너뛴다.
+// 매개변수 타입 뽑기는 FunctionBody.Parameters.cs.
 public static partial class FunctionBody
 {
     // 1부터 세는 줄
@@ -19,64 +20,17 @@ public static partial class FunctionBody
         }
 
         var start = ExtendBackward(lines, nameLine0, maxBackLines);
-        var parenDepth = 0;
         var line = nameLine0;
         var col = nameCol;
         var state = new ScanState();
-        // 매개변수 목록 ')' 를 지났나
-        var hasSeenParams = false;
-        // 그 뒤 ':' 를 만나 생성자 초기화 목록 안인가
-        var isInInitList = false;
+        var header = new HeaderState();
 
         // 1) 이름 뒤에서 본문 '{' 를 찾는다. 괄호 밖의 ';' 가 먼저 나오면 선언뿐이다.
         while (line < lines.Length)
         {
-            var text = lines[line];
-            for (; col < text.Length; col++)
+            if (ScanHeaderLine(lines, start, ref line, ref col, ref state, ref header) is { } span)
             {
-                if (state.Skip(text, ref col))
-                {
-                    continue;
-                }
-                var c = text[col];
-                if (c == '(')
-                {
-                    parenDepth++;
-                }
-                else if (c == ')')
-                {
-                    parenDepth--;
-                    if (parenDepth == 0)
-                    {
-                        hasSeenParams = true;
-                    }
-                }
-                else if (parenDepth == 0 && c == ':' && hasSeenParams && !IsScope(text, col))
-                {
-                    isInInitList = true;
-                }
-                else if (parenDepth == 0 && c == ';')
-                {
-                    return new Span(start + 1, line + 1, false);
-                }
-                else if (parenDepth == 0 && c == '{')
-                {
-                    // 2) 짝 맞는 '}' 를 찾는다.
-                    var (endLine, endCol) = MatchBrace(lines, line, col, ref state);
-                    if (endLine < 0)
-                    {
-                        return new Span(start + 1, lines.Length, true);
-                    }
-                    // 초기화 목록의 a_{x} 는 '{' 바로 앞이 멤버 이름이다. 본문 '{' 앞은 ')' 나 '}'.
-                    if (isInInitList && IsIdentifierEnd(PrevNonSpace(lines, line, col - 1)))
-                    {
-                        line = endLine;
-                        col = endCol;
-                        text = lines[line];
-                        continue;
-                    }
-                    return new Span(start + 1, endLine + 1, true);
-                }
+                return span;
             }
             line++;
             col = 0;
@@ -84,126 +38,54 @@ public static partial class FunctionBody
         return new Span(start + 1, nameLine0 + 1, false);
     }
 
-    // 이름 뒤 매개변수 목록을 찾는 줄 수
-    private const Int32 MaxParameterLines = 20;
-
-    // 이름 뒤 괄호 안의 매개변수 "타입"만 뽑는다(이름·기본값·공백 차이 제거). 오버로드를 가르는 용도라 근사치다.
-    // 예: "(const Common::C2ZMove& packet, int n = 0)" -> ["const Common::C2ZMove&", "int"]
-    public static List<string>? ParameterTypes(string[] lines, Int32 nameLine0, Int32 nameCol)
+    // 한 줄을 col 부터 읽는다. 선언 끝(';')이나 본문을 찾으면 그 범위, 아니면 null(다음 줄로).
+    private static Span? ScanHeaderLine(string[] lines, Int32 start, ref Int32 line, ref Int32 col,
+                                        ref ScanState state, ref HeaderState header)
     {
-        if (nameLine0 < 0 || nameLine0 >= lines.Length)
+        var text = lines[line];
+        for (; col < text.Length; col++)
         {
-            return null;
-        }
-        // 이름 뒤 첫 '(' 부터 짝 ')' 까지 (최대 20줄)
-        var text = string.Join('\n', lines.Skip(nameLine0).Take(MaxParameterLines));
-        var open = text.IndexOf('(', Math.Min(nameCol, text.Length));
-        if (open < 0)
-        {
-            return null;
-        }
-        var depth = 0;
-        var close = -1;
-        for (var i = open; i < text.Length; i++)
-        {
-            if (text[i] == '(')
-            {
-                depth++;
-            }
-            else if (text[i] == ')' && --depth == 0)
-            {
-                close = i;
-                break;
-            }
-        }
-        if (close < 0)
-        {
-            return null;
-        }
-        var inner = CommentRegex().Replace(text[(open + 1)..close], " ");
-        var paramTypes = new List<string>();
-        foreach (var raw in SplitTopLevel(inner))
-        {
-            var p = raw;
-            var eq = TopLevelIndexOf(p, '=');
-            if (eq >= 0)
-            {
-                p = p[..eq];
-            }
-            p = SpaceRegex().Replace(p, " ").Trim();
-            if (p.Length == 0 || p == "void")
+            if (state.Skip(text, ref col))
             {
                 continue;
             }
-            // 끝의 식별자가 매개변수 이름이면 뗀다(타입 키워드거나 토큰이 하나뿐이면 이름이 없는 것)
-            var m = TrailingName().Match(p);
-            if (m.Success && m.Groups[1].Value.Length > 0 && !s_typeKeywords.Contains(m.Groups[2].Value))
+            header.Track(text, col);
+            if (header.ParenDepth == 0 && text[col] == ';')
             {
-                p = m.Groups[1].Value.TrimEnd();
+                return new Span(start + 1, line + 1, false);
             }
-            paramTypes.Add(SpaceRegex().Replace(p.Replace(" &", "&").Replace(" *", "*"), " "));
+            if (header.ParenDepth == 0 && text[col] == '{')
+            {
+                // 2) 짝 맞는 '}' 를 찾는다.
+                if (BodyFromBrace(lines, start, ref line, ref col, ref state, header.IsInInitList) is { } span)
+                {
+                    return span;
+                }
+                // 초기화 목록의 a_{x} 를 건너뛰었다. 그 '}' 자리에서 이어 읽는다.
+                text = lines[line];
+            }
         }
-        return paramTypes;
+        return null;
     }
 
-    private static readonly HashSet<string> s_typeKeywords =
-        ["int", "char", "bool", "float", "double", "long", "short", "unsigned", "signed", "void", "auto", "const",
-         "volatile"];
-
-    private static IEnumerable<string> SplitTopLevel(string s)
+    // '{' 위치에서 짝 '}' 까지를 본문으로 본다. 생성자 초기화 목록의 a_{x} 면 null 을 돌려주고 line/col 을 그 '}' 로 옮긴다.
+    private static Span? BodyFromBrace(string[] lines, Int32 start, ref Int32 line, ref Int32 col,
+                                       ref ScanState state, bool isInInitList)
     {
-        var depth = 0;
-        var start = 0;
-        for (var i = 0; i < s.Length; i++)
+        var (endLine, endCol) = MatchBrace(lines, line, col, ref state);
+        if (endLine < 0)
         {
-            switch (s[i])
-            {
-                case '(' or '<' or '[' or '{':
-                    depth++;
-                    break;
-                case ')' or '>' or ']' or '}':
-                    depth--;
-                    break;
-                case ',' when depth == 0:
-                    yield return s[start..i];
-                    start = i + 1;
-                    break;
-            }
+            return new Span(start + 1, lines.Length, true);
         }
-        yield return s[start..];
-    }
-
-    private static Int32 TopLevelIndexOf(string s, char c)
-    {
-        var depth = 0;
-        for (var i = 0; i < s.Length; i++)
+        // 초기화 목록의 a_{x} 는 '{' 바로 앞이 멤버 이름이다. 본문 '{' 앞은 ')' 나 '}'.
+        if (isInInitList && IsIdentifierEnd(PrevNonSpace(lines, line, col - 1)))
         {
-            if (s[i] is '(' or '<' or '[' or '{')
-            {
-                depth++;
-            }
-            else if (s[i] is ')' or '>' or ']' or '}')
-            {
-                depth--;
-            }
-            else if (s[i] == c && depth == 0)
-            {
-                return i;
-            }
+            line = endLine;
+            col = endCol;
+            return null;
         }
-        return -1;
+        return new Span(start + 1, endLine + 1, true);
     }
-
-    [System.Text.RegularExpressions.GeneratedRegex(@"//[^\n]*|/\*.*?\*/",
-                                                   System.Text.RegularExpressions.RegexOptions.Singleline)]
-    private static partial System.Text.RegularExpressions.Regex CommentRegex();
-
-    [System.Text.RegularExpressions.GeneratedRegex(@"\s+")]
-    private static partial System.Text.RegularExpressions.Regex SpaceRegex();
-
-    // (타입 부분)(끝 식별자). 타입 부분은 공백·&·*·> 로 끝나야 한다.
-    [System.Text.RegularExpressions.GeneratedRegex(@"^(.*[\s&\*>])([A-Za-z_]\w*)$")]
-    private static partial System.Text.RegularExpressions.Regex TrailingName();
 
     // 반환형이나 template<> 가 윗줄에 있는 경우를 포함한다.
     private static Int32 ExtendBackward(string[] lines, Int32 nameLine0, Int32 maxBackLines)
@@ -278,6 +160,40 @@ public static partial class FunctionBody
         return '\0';
     }
 
+    // 이름 뒤 머리(매개변수 목록, 생성자 초기화 목록)를 읽는 상태.
+    private struct HeaderState
+    {
+        // 매개변수 목록 ')' 를 지났나
+        private bool _hasSeenParams;
+
+        public Int32 ParenDepth { get; private set; }
+
+        // 매개변수 목록 뒤 ':' 를 만나 생성자 초기화 목록 안인가
+        public bool IsInInitList { get; private set; }
+
+        // 괄호 깊이와 매개변수 목록·초기화 목록 상태를 한 글자만큼 갱신한다.
+        public void Track(string text, Int32 col)
+        {
+            var c = text[col];
+            if (c == '(')
+            {
+                ParenDepth++;
+            }
+            else if (c == ')')
+            {
+                ParenDepth--;
+                if (ParenDepth == 0)
+                {
+                    _hasSeenParams = true;
+                }
+            }
+            else if (ParenDepth == 0 && c == ':' && _hasSeenParams && !IsScope(text, col))
+            {
+                IsInInitList = true;
+            }
+        }
+    }
+
     // 문자열·문자 리터럴·주석 안의 괄호를 세지 않기 위한 상태.
     private struct ScanState
     {
@@ -288,16 +204,7 @@ public static partial class FunctionBody
         {
             if (_isInBlockComment)
             {
-                var end = text.IndexOf("*/", col, StringComparison.Ordinal);
-                if (end < 0)
-                {
-                    col = text.Length;
-                }
-                else
-                {
-                    col = end + 1;
-                    _isInBlockComment = false;
-                }
+                SkipBlockComment(text, ref col);
                 return true;
             }
             var c = text[col];
@@ -317,20 +224,41 @@ public static partial class FunctionBody
             }
             if (c is '"' or '\'')
             {
-                // 원시 문자열 R"(...)" 은 드물어 단순 처리
-                var i = col + 1;
-                while (i < text.Length && text[i] != c)
-                {
-                    if (text[i] == '\\')
-                    {
-                        i++;
-                    }
-                    i++;
-                }
-                col = Math.Min(i, text.Length);
+                col = LiteralEnd(text, col);
                 return true;
             }
             return false;
+        }
+
+        // 블록 주석 안: 이 줄에서 */ 를 찾으면 그 끝으로, 없으면 줄 끝으로 옮긴다.
+        private void SkipBlockComment(string text, ref Int32 col)
+        {
+            var end = text.IndexOf("*/", col, StringComparison.Ordinal);
+            if (end < 0)
+            {
+                col = text.Length;
+            }
+            else
+            {
+                col = end + 1;
+                _isInBlockComment = false;
+            }
+        }
+
+        // 따옴표 위치에서 닫는 따옴표 위치(못 찾으면 줄 끝). 원시 문자열 R"(...)" 은 드물어 단순 처리
+        private static Int32 LiteralEnd(string text, Int32 col)
+        {
+            var quote = text[col];
+            var i = col + 1;
+            while (i < text.Length && text[i] != quote)
+            {
+                if (text[i] == '\\')
+                {
+                    i++;
+                }
+                i++;
+            }
+            return Math.Min(i, text.Length);
         }
     }
 }

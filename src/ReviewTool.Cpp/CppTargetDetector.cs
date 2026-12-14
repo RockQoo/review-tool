@@ -56,7 +56,23 @@ public static partial class CppTargetDetector
             HideCallees = [@"^Log::", @"^spdlog::", @"^fmt::", @"^testing::"],
         };
 
-        // 1) 컴파일 옵션: vcxproj > compile_flags.txt > 추측
+        SetCompileOptions(root, config, notes);
+        ExcludeThirdPartyAndBuildOutput(root, config);
+
+        var filter = GlobMatcher.Build(config.IncludePatterns, config.ExcludePatterns);
+        var sourceCount = CompileDatabase.EnumerateSources(root, filter, config.ExcludePatterns).Count();
+        if (sourceCount == 0)
+        {
+            notes.Add("분석 범위에 .cpp 가 없습니다. include/exclude 를 확인하세요.");
+        }
+
+        var presets = ChooseEntryRules(root, config, filter, notes);
+        return new TargetSuggestion(config, presets, notes, sourceCount);
+    }
+
+    // 1) 컴파일 옵션: vcxproj > compile_flags.txt > 추측
+    private static void SetCompileOptions(string root, TargetConfig config, List<string> notes)
+    {
         var projects = SourceFiles.Enumerate(root, CompileDatabase.IsVcxproj)
             .Select(p => Path.GetRelativePath(root, p).Replace('\\', '/'))
             .Where(p => !IsThirdParty(p) && !IsBuildOutput(p))
@@ -71,26 +87,33 @@ public static partial class CppTargetDetector
                 config.IncludePatterns = tops.Select(t => t + "/**").ToList();
             }
             notes.Add($"Visual Studio 프로젝트 {projects.Count}개에서 include 경로와 define 을 읽습니다.");
+            return;
+        }
+        SetFlagsOptions(root, config, notes);
+    }
+
+    // 프로젝트 파일이 없을 때: compile_flags.txt 가 있으면 그 옵션, 없으면 include 경로 추측
+    private static void SetFlagsOptions(string root, TargetConfig config, List<string> notes)
+    {
+        config.Cpp.CompileFrom = "flags";
+        var flagsFile = Path.Combine(root, "compile_flags.txt");
+        if (File.Exists(flagsFile))
+        {
+            ReadCompileFlags(flagsFile, config);
+            notes.Add("compile_flags.txt 의 옵션을 씁니다.");
         }
         else
         {
-            config.Cpp.CompileFrom = "flags";
-            var flagsFile = Path.Combine(root, "compile_flags.txt");
-            if (File.Exists(flagsFile))
-            {
-                ReadCompileFlags(flagsFile, config);
-                notes.Add("compile_flags.txt 의 옵션을 씁니다.");
-            }
-            else
-            {
-                config.Cpp.ExtraIncludeDirs = GuessIncludeDirs(root);
-                notes.Add(
-                    "프로젝트 파일이 없어 include 경로를 추측했습니다(헤더가 있는 src/include 폴더). 해석이 틀리면 cpp.extraIncludeDirs 를 고치세요.");
-            }
+            config.Cpp.ExtraIncludeDirs = GuessIncludeDirs(root);
+            notes.Add(
+                "프로젝트 파일이 없어 include 경로를 추측했습니다(헤더가 있는 src/include 폴더). 해석이 틀리면 cpp.extraIncludeDirs 를 고치세요.");
         }
+    }
 
-        // 2) 서드파티·빌드 결과 폴더는 범위에서 뺀다(범위 밖 함수는 "외부"로 보이고 들어가지 않는다).
-        //    빌드 폴더에는 CMake 가 만든 .cpp(컴파일러 확인용)가 있어 빼지 않으면 진입점·소스로 섞인다.
+    // 2) 서드파티·빌드 결과 폴더는 범위에서 뺀다(범위 밖 함수는 "외부"로 보이고 들어가지 않는다).
+    //    빌드 폴더에는 CMake 가 만든 .cpp(컴파일러 확인용)가 있어 빼지 않으면 진입점·소스로 섞인다.
+    private static void ExcludeThirdPartyAndBuildOutput(string root, TargetConfig config)
+    {
         foreach (var dir in SourceFiles.Directories(root, maxDepth: ExcludeScanDepth))
         {
             var rel = Path.GetRelativePath(root, dir).Replace('\\', '/');
@@ -102,29 +125,13 @@ public static partial class CppTargetDetector
                 config.ExcludePatterns.Add(rel + "/**");
             }
         }
+    }
 
-        var filter = GlobMatcher.Build(config.IncludePatterns, config.ExcludePatterns);
-        var sourceCount = CompileDatabase.EnumerateSources(root, filter, config.ExcludePatterns).Count();
-        if (sourceCount == 0)
-        {
-            notes.Add("분석 범위에 .cpp 가 없습니다. include/exclude 를 확인하세요.");
-        }
-
-        // 3) 진입점 규칙: 실제로 걸리는 것을 센다
-        // 규칙 네 개를 한 번의 파일 순회로 센다
-        var rules = Presets.Select(p => p.ToRule()).ToList();
-        var probe = new TargetConfig { Root = root, ExcludePatterns = config.ExcludePatterns, EntryPoints = rules };
-        var candidates = CppTraceAnalyzer.FindEntryPoints(probe, filter);
-        var presets = new List<DetectedPreset>();
-        for (var i = 0; i < Presets.Length; i++)
-        {
-            var matches = candidates.Where(f => ReferenceEquals(f.Rule, rules[i])).ToList();
-            var samples = matches.Select(f => f.ClassName is null ? f.Method : $"{f.ClassName}::{f.Method}")
-                .Distinct().Take(MaxSamples).ToList();
-            presets.Add(
-                new DetectedPreset(Presets[i], matches.Select(f => (f.ClassName, f.Method)).Distinct().Count(),
-                                   samples));
-        }
+    // 3) 진입점 규칙: 실제로 걸리는 것을 세어 켤 규칙을 고른다. 규칙마다 걸린 수·예시를 돌려준다.
+    private static List<DetectedPreset> ChooseEntryRules(string root, TargetConfig config, Func<string, bool> filter,
+                                                         List<string> notes)
+    {
+        var presets = CountPresetMatches(root, config, filter);
         var specificPresets = presets.Take(SpecificPresetCount).Where(d => d.Matches > 0).ToList();
         var chosenPresets = specificPresets.Count > 0
             ? specificPresets
@@ -139,8 +146,26 @@ public static partial class CppTargetDetector
         {
             notes.Add("패킷 핸들러 모양을 찾지 못했습니다. targets/<이름>.json 의 entryPoints 에 정규식을 직접 적어야 합니다.");
         }
+        return presets;
+    }
 
-        return new TargetSuggestion(config, presets, notes, sourceCount);
+    // 규칙 네 개를 한 번의 파일 순회로 센다
+    private static List<DetectedPreset> CountPresetMatches(string root, TargetConfig config, Func<string, bool> filter)
+    {
+        var rules = Presets.Select(p => p.ToRule()).ToList();
+        var probe = new TargetConfig { Root = root, ExcludePatterns = config.ExcludePatterns, EntryPoints = rules };
+        var candidates = CppTraceAnalyzer.FindEntryPoints(probe, filter);
+        var presets = new List<DetectedPreset>();
+        for (var i = 0; i < Presets.Length; i++)
+        {
+            var matches = candidates.Where(f => ReferenceEquals(f.Rule, rules[i])).ToList();
+            var samples = matches.Select(f => f.ClassName is null ? f.Method : $"{f.ClassName}::{f.Method}")
+                .Distinct().Take(MaxSamples).ToList();
+            presets.Add(
+                new DetectedPreset(Presets[i], matches.Select(f => (f.ClassName, f.Method)).Distinct().Count(),
+                                   samples));
+        }
+        return presets;
     }
 
     public static string SanitizeName(string name) => TargetConfig.SanitizeName(name);
@@ -198,4 +223,3 @@ public static partial class CppTargetDetector
     }
 
 }
-
