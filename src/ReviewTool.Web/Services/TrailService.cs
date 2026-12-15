@@ -6,7 +6,8 @@ namespace ReviewTool.Web.Services;
 
 // 트레일(8단계) 저장과 정의 찾기를 대상마다 들고 있는 싱글턴.
 // - 정의 찾기(IDefinitionResolver)는 대상마다 하나를 처음 누를 때 만든다. C++ 은 그때 clangd 를 띄운다(분석용 clangd 와 별개).
-// - 그 대상을 다시 분석하기 시작하면 끈다(같은 data/<대상>/clangd 색인 캐시를 두 clangd 가 같이 쓰지 않게). 다음에 누르면 다시 띄운다.
+// - 그 대상을 다시 분석하기 시작하면 분석 clangd 를 띄우기 전에 끄고 끝날 때까지 기다린다(TraceWorkspace.BeforeAnalysis,
+//   같은 data/<대상>/clangd 색인 캐시를 두 clangd 가 같이 쓰지 않게). 분석이 끝나면 다음에 누를 때 다시 띄운다.
 // - 화면 서버가 끝나면(싱글턴 정리) 모두 끈다.
 // 저장은 탭이 여러 개여도 같은 파일을 쓰므로 잠그고, 읽을 때는 파일에서 새로 읽는다(검토 기록과 같은 방식).
 public sealed class TrailService : IAsyncDisposable
@@ -20,15 +21,8 @@ public sealed class TrailService : IAsyncDisposable
     {
         _workspace = workspace;
         _logger = logger;
-        _workspace.Changed += OnWorkspaceChanged;
-    }
-
-    private void OnWorkspaceChanged()
-    {
-        if (_workspace.RunningTarget is { } running)
-        {
-            _ = StopAsync(running);
-        }
+        // 분석이 clangd 를 띄우기 전에 그 대상의 정의 찾기를 끄고 끝날 때까지 기다린다
+        _workspace.BeforeAnalysis = StopAsync;
     }
 
     private WorkPaths Paths(string target) => new(_workspace.DataDirectory, target);
@@ -86,34 +80,45 @@ public sealed class TrailService : IAsyncDisposable
     // ---- 정의 찾기 ----
 
     // 범위 찾기(소스 텍스트만, 언어 서버를 띄우지 않는다)에도 같은 객체를 쓴다
-    public IDefinitionResolver? Resolver(string target)
+    public IDefinitionResolver? Resolver(string target) => Resolver(target, shouldRefuseWhileAnalyzing: false);
+
+    // shouldRefuseWhileAnalyzing: 분석 중이면 null. "분석 중인가" 확인과 만들어 두기를 한 잠금 안에서 해서,
+    // 분석 시작 전 끄기(StopAsync)가 이 잠금 뒤에 오면 반드시 방금 만든 것을 끄게 한다.
+    private IDefinitionResolver? Resolver(string target, bool shouldRefuseWhileAnalyzing)
     {
         if (TryLoadConfig(target) is not { } config)
         {
             return null;
         }
         var hash = config.ContentHash();
-        IDefinitionResolver? old = null;
-        IDefinitionResolver created;
+        IDefinitionResolver? current;
+        IDefinitionResolver? old;
         lock (_lock)
         {
-            if (_resolvers.TryGetValue(target, out var cached))
+            if (shouldRefuseWhileAnalyzing && _workspace.RunningTarget == target)
             {
-                if (cached.ConfigHash == hash)
-                {
-                    return cached.Resolver;
-                }
-                // 설정이 바뀌었다: 새로 만든다
-                old = cached.Resolver;
+                return null;
             }
-            created = CreateResolver(config, target);
-            _resolvers[target] = (hash, created);
+            (current, old) = GetOrCreateLocked(config, target, hash);
         }
         if (old is not null)
         {
             _ = old.DisposeAsync().AsTask();
         }
-        return created;
+        return current;
+    }
+
+    // _lock 안에서 부른다. 같은 설정이면 있던 것, 설정이 바뀌었으면 새로 만들고 옛것(Old)을 돌려준다(밖에서 끈다).
+    private (IDefinitionResolver Current, IDefinitionResolver? Old) GetOrCreateLocked(TargetConfig config,
+                                                                                      string target, string hash)
+    {
+        if (_resolvers.TryGetValue(target, out var cached) && cached.ConfigHash == hash)
+        {
+            return (cached.Resolver, null);
+        }
+        var created = CreateResolver(config, target);
+        _resolvers[target] = (hash, created);
+        return (created, cached.Resolver);
     }
 
     // 설정을 읽지 못하면(손으로 고치는 중 등) null
@@ -146,14 +151,12 @@ public sealed class TrailService : IAsyncDisposable
     public async Task<DefinitionResult> ResolveAsync(string target, string relativeFile, Int32 line, Int32 column,
                                                      CancellationToken ct)
     {
-        if (_workspace.RunningTarget == target)
-        {
-            return DefinitionResult.Failed("이 대상을 분석하는 중입니다. 끝난 뒤 다시 누르세요.");
-        }
-        var resolver = Resolver(target);
+        var resolver = Resolver(target, shouldRefuseWhileAnalyzing: true);
         if (resolver is null)
         {
-            return DefinitionResult.Failed("대상 설정을 읽지 못했습니다.");
+            return DefinitionResult.Failed(_workspace.RunningTarget == target
+                                               ? "이 대상을 분석하는 중입니다. 끝난 뒤 다시 누르세요."
+                                               : "대상 설정을 읽지 못했습니다.");
         }
         try
         {
@@ -199,7 +202,7 @@ public sealed class TrailService : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        _workspace.Changed -= OnWorkspaceChanged;
+        _workspace.BeforeAnalysis = null;
         List<string> targets;
         lock (_lock)
         {

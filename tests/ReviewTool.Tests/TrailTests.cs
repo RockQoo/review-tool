@@ -225,6 +225,30 @@ public partial class TrailTests
             Code = code
         };
 
+    // 부모 고리가 있는 파일(손으로 고치다 깨짐 등)은 읽지 않는다(화면이 자식을 재귀로 그리면 끝나지 않는다)
+    [Fact]
+    public void 부모_고리가_있는_트레일_파일은_읽지_않는다()
+    {
+        var data = Directory.CreateTempSubdirectory("rt-trail-cycle").FullName;
+        try
+        {
+            var paths = new WorkPaths(data, "t");
+            var trail = Trail.Start(Target("Zone::Handle"));
+            var child = trail.Attach(trail.Root.Id, Site(1, 4, "Move"), Target("World::Move")).Node;
+            TrailStore.Save(paths, trail);
+            Assert.NotNull(TrailStore.Load(paths, trail.Id));
+
+            trail.Root.ParentId = child.Id;
+            TrailStore.Save(paths, trail);
+            Assert.Null(TrailStore.Load(paths, trail.Id));
+            Assert.Empty(TrailStore.List(paths));
+        }
+        finally
+        {
+            Directory.Delete(data, recursive: true);
+        }
+    }
+
     private sealed class NoSpan : ISourceSpanFinder
     {
         public SourceSpan? SpanAt(IReadOnlyList<string> lines, Int32 nameLine, Int32 nameColumn) => null;

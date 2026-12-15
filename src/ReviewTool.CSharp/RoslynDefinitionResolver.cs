@@ -8,7 +8,7 @@ namespace ReviewTool.CSharp;
 // 트레일용 정의 찾기(C#). 분석과 같은 방식(.csproj 마다 Roslyn 컴파일, ProjectSet)으로 처음 누를 때 컴파일해 두고,
 // 소스 파일이 바뀌면(파일 수·크기·수정 시각) 다시 컴파일한다. 분석 결과는 읽지도 바꾸지도 않는다.
 // 가상·추상·인터페이스 멤버는 소스의 형식에서 구현을 찾아 후보로 낸다(Roslyn 이 상속 관계를 알아 이름 추측이 아니다).
-public sealed class RoslynDefinitionResolver(TargetConfig config) : IDefinitionResolver
+public sealed partial class RoslynDefinitionResolver(TargetConfig config) : IDefinitionResolver
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly Func<string, bool> _filter = GlobMatcher.Build(config.IncludePatterns, config.ExcludePatterns);
@@ -17,67 +17,6 @@ public sealed class RoslynDefinitionResolver(TargetConfig config) : IDefinitionR
     private List<INamedTypeSymbol>? _sourceTypes;
 
     public bool IsReady => _projects is not null;
-
-    public SourceSpan? SpanAt(IReadOnlyList<string> lines, Int32 nameLine, Int32 nameColumn)
-    {
-        if (nameLine < 1 || nameLine > lines.Count)
-        {
-            return null;
-        }
-        var tree =
-            CSharpSyntaxTree.ParseText(string.Join('\n', lines), new CSharpParseOptions(LanguageVersion.Preview));
-        var text = tree.GetText();
-        var position = text.Lines[nameLine - 1].Start + Math.Min(nameColumn, text.Lines[nameLine - 1].Span.Length);
-        return Declaration(tree.GetRoot(), position) is { } d ? ToSpan(tree, d.Node, d.HasBody) : null;
-    }
-
-    private static SourceSpan ToSpan(SyntaxTree tree, SyntaxNode node, bool hasBody)
-    {
-        // 최상위 문(Main)은 파일 전체가 아니라 최상위 문만(분석기와 같은 범위)
-        var globals = node is CompilationUnitSyntax cu ? cu.Members.OfType<GlobalStatementSyntax>().ToList() : [];
-        var span = tree.GetLineSpan(globals.Count > 0
-            ? Microsoft.CodeAnalysis.Text.TextSpan.FromBounds(globals[0].SpanStart, globals[^1].Span.End)
-            : node.Span);
-        return new SourceSpan(span.StartLinePosition.Line + 1, span.EndLinePosition.Line + 1, hasBody);
-    }
-
-    // 이름 위치를 이름으로 가진 선언과 그 범위. 분석기(RoslynWalker)가 노드 코드로 쓰는 범위와 같다(메서드는 선언 전체).
-    private static (SyntaxNode Node, bool HasBody)? Declaration(SyntaxNode root, Int32 position)
-    {
-        var token = root.FindToken(position);
-        if (!token.IsKind(SyntaxKind.IdentifierToken))
-        {
-            return null;
-        }
-        return token.Parent switch
-        {
-            BaseMethodDeclarationSyntax m when NameOf(m) == token =>
-                (m, m.Body is not null || m.ExpressionBody is not null),
-            LocalFunctionStatementSyntax f when f.Identifier == token =>
-                (f, f.Body is not null || f.ExpressionBody is not null),
-            PropertyDeclarationSyntax p when p.Identifier == token => (p, true),
-            EventDeclarationSyntax e when e.Identifier == token => (e, true),
-            BaseTypeDeclarationSyntax t when t.Identifier == token => (t, true),
-            DelegateDeclarationSyntax d when d.Identifier == token => (d, false),
-            EnumMemberDeclarationSyntax em when em.Identifier == token => (em, false),
-            VariableDeclaratorSyntax v when v.Identifier == token =>
-                (v.Parent?.Parent is BaseFieldDeclarationSyntax or LocalDeclarationStatementSyntax
-                     ? v.Parent.Parent
-                     : v, false),
-            ParameterSyntax p when p.Identifier == token => (p, false),
-            SingleVariableDesignationSyntax s => (s.Parent is { } parent ? parent : s, false),
-            ForEachStatementSyntax fe when fe.Identifier == token => (fe, false),
-            _ => null,
-        };
-    }
-
-    private static SyntaxToken NameOf(BaseMethodDeclarationSyntax m) => m switch
-    {
-        MethodDeclarationSyntax x => x.Identifier,
-        ConstructorDeclarationSyntax x => x.Identifier,
-        DestructorDeclarationSyntax x => x.Identifier,
-        _ => default,
-    };
 
     public async Task<DefinitionResult> ResolveAsync(string relativeFile, Int32 line, Int32 column,
                                                      CancellationToken cancellationToken)
@@ -98,6 +37,12 @@ public sealed class RoslynDefinitionResolver(TargetConfig config) : IDefinitionR
         }
     }
 
+    // 저장된 위치인데 파일이 바뀌었을 수 있다. 열이 줄 밖이면 다음 줄의 이름을 집게 되므로 묻지 않는다. 안이면 null.
+    private static string? OutOfRange(Microsoft.CodeAnalysis.Text.SourceText text, Int32 line, Int32 column) =>
+        line < 1 || line > text.Lines.Count ? "줄이 파일 밖입니다(코드가 바뀌었을 수 있음)"
+        : column < 0 || column > text.Lines[line - 1].Span.Length ? "열이 줄 밖입니다(코드가 바뀌었을 수 있음)"
+        : null;
+
     private DefinitionResult Resolve(string relativeFile, Int32 line, Int32 column, CancellationToken ct)
     {
         var set = EnsureProjects(ct);
@@ -110,9 +55,9 @@ public sealed class RoslynDefinitionResolver(TargetConfig config) : IDefinitionR
             return DefinitionResult.Failed($"분석 범위의 .cs 가 아닙니다: {relativeFile}");
         }
         var text = tree.GetText(ct);
-        if (line < 1 || line > text.Lines.Count)
+        if (OutOfRange(text, line, column) is { } why)
         {
-            return DefinitionResult.NotFound("줄이 파일 밖입니다(코드가 바뀌었을 수 있음)");
+            return DefinitionResult.NotFound(why);
         }
         var token = tree.GetRoot(ct).FindToken(text.Lines[line - 1].Start + column);
         if (!token.IsKind(SyntaxKind.IdentifierToken) || token.Parent is null)

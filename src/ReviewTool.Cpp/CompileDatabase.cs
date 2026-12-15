@@ -76,8 +76,13 @@ public static partial class CompileDatabase
                 ["arguments"] = args,
             });
         }
-        File.WriteAllText(Path.Combine(directory, "compile_commands.json"),
-                          jsonEntries.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        // 같은 내용이면 다시 쓰지 않는다(정의 찾기가 시작할 때마다 지금 설정으로 만들어 맞춰 본다)
+        var path = Path.Combine(directory, "compile_commands.json");
+        var text = jsonEntries.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+        if (!File.Exists(path) || File.ReadAllText(path) != text)
+        {
+            File.WriteAllText(path, text);
+        }
     }
 
     private static List<CompileEntry> FromFlags(TargetConfig config, Func<string, bool> sourceFilter)

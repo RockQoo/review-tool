@@ -15,6 +15,10 @@ public sealed partial class TraceWorkspace(IConfiguration configuration, IWebHos
 
     public event Action? Changed;
 
+    // 분석 clangd 를 띄우기 전에 기다릴 일(대상 이름). 정의 찾기용 clangd 를 끄고 끝날 때까지 기다린다(TrailService).
+    // 같은 data/<대상>/clangd 색인 캐시를 두 clangd 가 같이 쓰지 않게.
+    public Func<string, Task>? BeforeAnalysis { get; set; }
+
     public string RepoRoot { get; } = FindRepoRoot(configuration["ReviewTool:Root"], environment.ContentRootPath);
     public string TargetsDirectory => Path.Combine(RepoRoot, "targets");
     public string DataDirectory => Path.Combine(RepoRoot, "data");
@@ -106,6 +110,7 @@ public sealed partial class TraceWorkspace(IConfiguration configuration, IWebHos
     {
         try
         {
+            await (BeforeAnalysis?.Invoke(name) ?? Task.CompletedTask);
             await AnalyzeAndStoreAsync(name, token);
         }
         catch (OperationCanceledException)

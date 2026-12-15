@@ -23,6 +23,8 @@ public sealed class LspClient : IAsyncDisposable
     public event Action<string, JsonNode?>? Notification;
     public event Action<string>? StandardError;
 
+    public bool HasExited => _process.HasExited;
+
     private LspClient(Process process)
     {
         _process = process;

@@ -78,6 +78,8 @@
     private readonly Dictionary<string, List<List<CodeColor.Token>>> colored = [];
     private string? selected;
     private (string NodeId, TrailSite Site)? pending;
+    // 정의 찾기 요청 번호(기다리는 사이 트레일·대상이 바뀌면 옛 결과를 버린다)
+    private int followSeq;
     private readonly Dictionary<string, string> messages = [];
     private (string NodeId, TrailSite Site, List<DefinitionTarget> Targets, string Reason)? choosing;
     private (string NodeId, int Line)? flash;
@@ -113,6 +115,8 @@
         trail = (TrailId is null ? null : trails.FirstOrDefault(t => t.Id == TrailId)) ?? trails.FirstOrDefault();
         choosing = null;
         pending = null;
+        // 기다리던 정의 찾기 결과는 버린다(Follow 가 번호로 확인)
+        followSeq++;
         messages.Clear();
         renaming = false;
         confirmDelete = false;
@@ -473,6 +477,9 @@
             return;
         }
         pending = (node.Id, site);
+        // 기다리는 사이 트레일·대상이 바뀌거나 그 노드가 지워지면 결과를 버린다(옛 결과를 새 트레일에 붙이지 않게)
+        var seq = ++followSeq;
+        var (askedTarget, askedTrail) = (Target, trail.Id);
         StateHasChanged();
         DefinitionResult result;
         try
@@ -485,7 +492,14 @@
         }
         finally
         {
-            pending = null;
+            if (seq == followSeq)
+            {
+                pending = null;
+            }
+        }
+        if (seq != followSeq || Target != askedTarget || trail?.Id != askedTrail || trail.Find(node.Id) is null)
+        {
+            return;
         }
         var finder = Trails.Resolver(Target);
         var targets = finder is null ? [.. result.Targets]
@@ -510,7 +524,20 @@
     {
         choosing = null;
         string? attached = null;
-        Apply(t => attached = t.Attach(parent.Id, site, target).Node.Id);
+        var isParentGone = false;
+        // 파일에서 새로 읽은 트레일에 부모가 없으면(다른 탭에서 지움 등) 붙이지 않는다
+        Apply(t =>
+        {
+            isParentGone = t.Find(parent.Id) is null;
+            if (!isParentGone)
+            {
+                attached = t.Attach(parent.Id, site, target).Node.Id;
+            }
+        });
+        if (isParentGone && trail is not null)
+        {
+            messages[trail.Root.Id] = $"{site.Text}: 누른 노드가 그사이 지워져 붙이지 않았습니다.";
+        }
         if (attached is not null && trail?.Find(attached) is { } node)
         {
             Navigate(node);
@@ -548,7 +575,13 @@
         selected = parent.Id;
         if (parent.IsCollapsed)
         {
-            Apply(t => t.Find(parent.Id)!.IsCollapsed = false);
+            Apply(t =>
+            {
+                if (t.Find(parent.Id) is { } p)
+                {
+                    p.IsCollapsed = false;
+                }
+            });
         }
         flash = (parent.Id, line);
         scrollTo = $"#tl-{parent.Id}-{line}";

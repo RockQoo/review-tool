@@ -306,12 +306,42 @@ public static partial class TrailStore
         try
         {
             var trail = File.Exists(path) ? JsonSerializer.Deserialize<Trail>(File.ReadAllText(path), s_json) : null;
-            return trail is { Nodes.Count: > 0 } && IsValidId(trail.Id) ? trail : null;
+            return trail is { Nodes.Count: > 0 } && IsValidId(trail.Id) && IsWellFormedTree(trail) ? trail : null;
         }
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
             return null;
         }
+    }
+
+    // 손으로 고치거나 쓰다 깨진 파일 방어: 뿌리(첫 노드)만 부모가 없고, id 가 겹치지 않고, 모든 노드가 뿌리까지 고리 없이 닿는다.
+    // 어기면 목록에서 뺀다(화면이 자식을 따라 재귀로 그리므로 고리가 있으면 끝나지 않는다).
+    private static bool IsWellFormedTree(Trail trail)
+    {
+        var parentIds = new Dictionary<string, string?>();
+        foreach (var n in trail.Nodes)
+        {
+            if (!parentIds.TryAdd(n.Id, n.ParentId))
+            {
+                return false;
+            }
+        }
+        if (trail.Nodes[0].ParentId is not null || trail.Nodes.Skip(1).Any(n => n.ParentId is null))
+        {
+            return false;
+        }
+        foreach (var n in trail.Nodes)
+        {
+            var steps = 0;
+            for (var id = n.ParentId; id is not null; id = parentIds[id])
+            {
+                if (!parentIds.ContainsKey(id) || ++steps > trail.Nodes.Count)
+                {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     // 임시 파일에 쓰고 바꿔치기(쓰다 끊겨도 기존 파일이 깨지지 않게)

@@ -59,10 +59,14 @@ public static class TrailLocator
         {
             return found;
         }
-        return TrailBody.Of(TrailState.Missing,
-            candidates.Count == 0 ? $"{node.File} 에 {shortName} 이(가) 없습니다(이름이 바뀌었거나 옮겨졌을 수 있음)"
-                                  : $"{node.File} 에서 같은 시그니처를 찾지 못했습니다(시그니처가 바뀌었을 수 있음)");
+        return candidates.Count == 0 && NamelessPlace(node, lines, finder) is { } nameless
+            ? nameless
+            : TrailBody.Of(TrailState.Missing, MissingReason(node, shortName, candidates.Count));
     }
+
+    private static string MissingReason(TrailNode node, string shortName, Int32 candidateCount) =>
+        candidateCount == 0 ? $"{node.File} 에 {shortName} 이(가) 없습니다(이름이 바뀌었거나 옮겨졌을 수 있음)"
+                            : $"{node.File} 에서 같은 시그니처를 찾지 못했습니다(시그니처가 바뀌었을 수 있음)";
 
     // 1) 저장한 이름 위치
     private static TrailBody? AtSavedPlace(TrailNode node, string[] lines, ISourceSpanFinder finder, string shortName)
@@ -101,6 +105,21 @@ public static class TrailLocator
             }
         }
         return null;
+    }
+
+    // 3) 이름이 파일에 없는 본문(C# 최상위 문 Main: 노드 이름은 Main 이지만 소스에는 없다). 저장한 자리를 품은 본문을
+    //    언어 어댑터가 준다(최상위 문은 형식 선언 밖이면 어느 자리든 같은 범위). 시그니처가 같아야 하고, 시작 줄이 다르면 옮겨짐.
+    private static TrailBody? NamelessPlace(TrailNode node, string[] lines, ISourceSpanFinder finder)
+    {
+        var line = Math.Clamp(node.NameLine, 1, lines.Length);
+        if (Try(node, lines, finder, line, node.NameColumn) is not { } here || here.Signature != node.Signature)
+        {
+            return null;
+        }
+        var state = here.BodyHash != node.BodyHash ? TrailState.Changed
+            : here.StartLine == node.StartLine ? TrailState.Same
+            : TrailState.Moved;
+        return here with { State = state };
     }
 
     private static TrailBody? Try(TrailNode node, string[] lines, ISourceSpanFinder finder, Int32 nameLine,

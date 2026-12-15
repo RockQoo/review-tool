@@ -13,6 +13,9 @@ public sealed partial class ClangdSession : IAsyncDisposable
     private bool _isIndexStarted;
 
     public event Action<string>? IndexProgress;
+
+    // clangd 가 끝났는지(충돌·강제 종료). 끝났으면 다시 띄워야 한다.
+    public bool HasExited => _client.HasExited;
     public List<string> StderrTailLines { get; } = [];
 
     // 남겨 두는 clangd 표준 오류 끝 줄 수
