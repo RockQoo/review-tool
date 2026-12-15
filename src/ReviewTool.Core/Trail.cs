@@ -89,7 +89,7 @@ public sealed class Trail
     }
 
     // 노드와 그 아래 전부를 지운다. 뿌리는 지우지 않는다(트레일 삭제로).
-    public bool Remove(string id)
+    public bool TryRemove(string id)
     {
         var node = Find(id);
         if (node is null || node.ParentId is null)
@@ -117,7 +117,7 @@ public sealed class Trail
     }
 
     // 형제 사이에서 앞(-1)·뒤(+1)로 옮긴다. 기본 순서는 누른 순서다.
-    public bool Move(string id, Int32 delta)
+    public bool TryMove(string id, Int32 delta)
     {
         var node = Find(id);
         if (node?.ParentId is null || delta == 0)
@@ -324,7 +324,7 @@ public static partial class TrailStore
         File.Move(temp, path, overwrite: true);
     }
 
-    public static bool Delete(WorkPaths paths, string id)
+    public static bool TryDelete(WorkPaths paths, string id)
     {
         if (!IsValidId(id))
         {

@@ -69,8 +69,8 @@ public partial class TrailTests
         trail.Attach(b.Id, Site(1, 0, "C"), Target("C"));
         var d = trail.Attach(trail.Root.Id, Site(2, 0, "D"), Target("D")).Node;
 
-        Assert.False(trail.Remove(trail.Root.Id));
-        Assert.True(trail.Remove(a.Id));
+        Assert.False(trail.TryRemove(trail.Root.Id));
+        Assert.True(trail.TryRemove(a.Id));
         Assert.Equal(["Root", "D"], trail.Nodes.Select(n => n.Name));
         // 번호가 다시 매겨진다
         Assert.Equal(1, trail.NumberOf(d));
@@ -84,10 +84,10 @@ public partial class TrailTests
         // 본문 위쪽이어도 누른 순서가 뒤
         var b = trail.Attach(trail.Root.Id, Site(1, 0, "B"), Target("B")).Node;
         Assert.Equal(["A", "B"], trail.ChildrenOf(trail.Root.Id).Select(n => n.Name));
-        Assert.True(trail.Move(b.Id, -1));
+        Assert.True(trail.TryMove(b.Id, -1));
         Assert.Equal(["B", "A"], trail.ChildrenOf(trail.Root.Id).Select(n => n.Name));
         // 맨 앞
-        Assert.False(trail.Move(b.Id, -1));
+        Assert.False(trail.TryMove(b.Id, -1));
         Assert.Equal(2, trail.NumberOf(a));
     }
 
@@ -110,7 +110,7 @@ public partial class TrailTests
 
             Assert.Throws<ArgumentException>(() => TrailStore.PathOf(paths, "../x"));
             Assert.Null(TrailStore.Load(paths, "..\\x"));
-            Assert.True(TrailStore.Delete(paths, trail.Id));
+            Assert.True(TrailStore.TryDelete(paths, trail.Id));
             Assert.Empty(TrailStore.List(paths));
         }
         finally

@@ -102,7 +102,7 @@ public sealed partial class ClangdDefinitionResolver
         var items = result switch
         {
             JsonArray results => results.OfType<JsonObject>(),
-            JsonObject single => [single],
+            JsonObject locationFields => [locationFields],
             _ => [],
         };
         foreach (var o in items)

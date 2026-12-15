@@ -11,7 +11,7 @@ public sealed partial class McpTools(string targetsDirectory, string dataRoot)
 {
     private readonly Dictionary<string, (DateTime Stamp, TraceGraph Graph, TraceIndex Index)> _loadedGraphs = [];
 
-    private sealed record Tool(string Name, string Description, JsonObject Schema, Func<JsonObject, string> Run);
+    private sealed record Tool(string Name, string Description, JsonObject SchemaFields, Func<JsonObject, string> Run);
 
     // get_flow 의 depth 기본값과 최대값
     private const Int32 DefaultFlowDepth = 4;
@@ -87,7 +87,7 @@ public sealed partial class McpTools(string targetsDirectory, string dataRoot)
             {
                 ["name"] = t.Name,
                 ["description"] = t.Description,
-                ["inputSchema"] = t.Schema.DeepClone(),
+                ["inputSchema"] = t.SchemaFields.DeepClone(),
                 ["annotations"] = new JsonObject { ["readOnlyHint"] = true },
             });
         }

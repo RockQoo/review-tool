@@ -75,9 +75,9 @@ public sealed class TargetConfig
     // 점검 규칙(checks)은 분석에 쓰지 않으므로 넣지 않는다(규칙만 고쳤는데 "설정 바뀜"으로 보이지 않게).
     public string ContentHash()
     {
-        var node = JsonSerializer.SerializeToNode(this, JsonOptions)!.AsObject();
-        node.Remove("checks");
-        return Freshness.HashText(node.ToJsonString(JsonOptions));
+        var fields = JsonSerializer.SerializeToNode(this, JsonOptions)!.AsObject();
+        fields.Remove("checks");
+        return Freshness.HashText(fields.ToJsonString(JsonOptions));
     }
 
     // 대상 이름 = 파일 이름(targets/<이름>.json)이라 소문자·숫자·_.- 만 남긴다

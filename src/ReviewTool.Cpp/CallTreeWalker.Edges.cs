@@ -15,17 +15,17 @@ internal sealed partial class CallTreeWalker
         var skipped = 0;
         foreach (var call in orderedCalls)
         {
-            if (call["to"] is not JsonObject to || (_sharedSymbols.Contains(id) && !IsInBody(call, node)))
+            if (call["to"] is not JsonObject calleeFields || (_sharedSymbols.Contains(id) && !IsInBody(call, node)))
             {
                 continue;
             }
             // 노드 상한은 새 노드를 실제로 만들 때 검사한다(이미 있는 함수로 가는 선은 그대로 잇는다)
-            if (!IsKnown(to) && graph.Nodes.Count >= config.MaxNodes)
+            if (!IsKnown(calleeFields) && graph.Nodes.Count >= config.MaxNodes)
             {
                 skipped++;
                 continue;
             }
-            var childId = await AddNodeAsync(to, ct);
+            var childId = await AddNodeAsync(calleeFields, ct);
             if (!kids.Contains(childId))
             {
                 kids.Add(childId);
@@ -39,7 +39,7 @@ internal sealed partial class CallTreeWalker
     // 소스 순서대로 보이도록 첫 호출 위치로 정렬
     private static List<JsonObject> OrderBySourcePosition(JsonArray calls) =>
         calls.OfType<JsonObject>()
-            .Select(c => (Call: c, First: FirstRange(c)))
+            .Select(callFields => (Call: callFields, First: FirstRange(callFields)))
             .OrderBy(c => c.First.Line).ThenBy(c => c.First.Character)
             .Select(c => c.Call)
             .ToList();

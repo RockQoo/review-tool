@@ -25,9 +25,9 @@ internal sealed partial class CallTreeWalker
 
     // macroDefined: 매크로가 만든 진입점. 심볼 ID 를 같은 매크로의 다른 함수와 나눠 가지므로 위치(파일:줄)로 노드를 가르고
     // 제 본문 안 호출만 쓴다(_sharedSymbols). 심볼 → 노드 표에는 넣지 않는다(다른 함수가 이 노드로 합쳐지지 않게).
-    private async Task<string> AddNodeAsync(JsonObject item, CancellationToken ct, bool isMacroDefined = false)
+    private async Task<string> AddNodeAsync(JsonObject itemFields, CancellationToken ct, bool isMacroDefined = false)
     {
-        var info = ItemInfo.From(item);
+        var info = ItemInfo.From(itemFields);
         var isInside = IsInside(info.Path, out var rel);
 
         var shouldSplit = isMacroDefined;
@@ -47,7 +47,7 @@ internal sealed partial class CallTreeWalker
         {
             return id;
         }
-        await CreateNodeAsync(item, id, info, isInside, rel, isMacroDefined, shouldSplit, ct);
+        await CreateNodeAsync(itemFields, id, info, isInside, rel, isMacroDefined, shouldSplit, ct);
         return id;
     }
 
@@ -83,14 +83,14 @@ internal sealed partial class CallTreeWalker
         : info.Symbol is not null ? $"{info.Qualified}@{info.Symbol}"
         : $"{info.Qualified}@{rel}:{info.Line0 + 1}";
 
-    private async Task CreateNodeAsync(JsonObject item, string id, ItemInfo info, bool isInside, string rel,
+    private async Task CreateNodeAsync(JsonObject itemFields, string id, ItemInfo info, bool isInside, string rel,
                                        bool isMacroDefined, bool shouldSplit, CancellationToken ct)
     {
         var node = new TraceNode
         {
             Id = id,
             Name = info.Qualified,
-            Kind = KindOf(item),
+            Kind = KindOf(itemFields),
         };
 
         if (!isInside)
@@ -106,7 +106,7 @@ internal sealed partial class CallTreeWalker
         }
 
         graph.Nodes[id] = node;
-        _items[id] = item;
+        _items[id] = itemFields;
         if (info.Symbol is not null && !shouldSplit)
         {
             _symbolIds[info.Symbol] = id;

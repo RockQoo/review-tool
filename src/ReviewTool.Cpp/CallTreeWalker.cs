@@ -51,14 +51,14 @@ internal sealed partial class CallTreeWalker(TargetConfig config, TraceGraph gra
         await session.OpenAsync(candidate.File, ct);
         try
         {
-            var item =
+            var itemFields =
                 await session.PrepareCallHierarchyAsync(candidate.File, candidate.Line - 1, candidate.Column, ct);
-            if (item is null)
+            if (itemFields is null)
             {
                 return null;
             }
-            AddClassNameToDetail(item, candidate);
-            return await AddNodeAsync(item, ct);
+            AddClassNameToDetail(itemFields, candidate);
+            return await AddNodeAsync(itemFields, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

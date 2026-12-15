@@ -201,7 +201,7 @@
         {
             return;
         }
-        Trails.Delete(Target, trail.Id);
+        Trails.TryDelete(Target, trail.Id);
         confirmDelete = false;
         selected = null;
         await TrailIdChanged.InvokeAsync(null);
@@ -574,12 +574,12 @@
         }
     }
 
-    private void MoveNode(TrailNode node, int delta) => Apply(t => t.Move(node.Id, delta));
+    private void MoveNode(TrailNode node, int delta) => Apply(t => t.TryMove(node.Id, delta));
 
     private void RemoveNode(TrailNode node)
     {
         var parentId = node.ParentId;
-        Apply(t => t.Remove(node.Id));
+        Apply(t => t.TryRemove(node.Id));
         selected = parentId;
     }
 

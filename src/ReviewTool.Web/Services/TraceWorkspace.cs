@@ -82,7 +82,7 @@ public sealed partial class TraceWorkspace(IConfiguration configuration, IWebHos
         _ => throw new NotSupportedException($"지원하지 않는 언어: {language}"),
     };
 
-    public bool StartAnalysis(string name)
+    public bool TryStartAnalysis(string name)
     {
         lock (_lock)
         {

@@ -75,11 +75,11 @@ public sealed class TrailService : IAsyncDisposable
         }
     }
 
-    public bool Delete(string target, string id)
+    public bool TryDelete(string target, string id)
     {
         lock (_lock)
         {
-            return TrailStore.Delete(Paths(target), id);
+            return TrailStore.TryDelete(Paths(target), id);
         }
     }
 

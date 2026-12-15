@@ -45,7 +45,7 @@ public static partial class FunctionBody
         var text = lines[line];
         for (; col < text.Length; col++)
         {
-            if (state.Skip(text, ref col))
+            if (state.TrySkip(text, ref col))
             {
                 continue;
             }
@@ -113,7 +113,7 @@ public static partial class FunctionBody
             var text = lines[line];
             for (; col < text.Length; col++)
             {
-                if (state.Skip(text, ref col))
+                if (state.TrySkip(text, ref col))
                 {
                     continue;
                 }
@@ -200,7 +200,7 @@ public static partial class FunctionBody
         private bool _isInBlockComment;
 
         // 건너뛸 문자면 col 을 그 끝으로 옮기고 true.
-        public bool Skip(string text, ref Int32 col)
+        public bool TrySkip(string text, ref Int32 col)
         {
             if (_isInBlockComment)
             {

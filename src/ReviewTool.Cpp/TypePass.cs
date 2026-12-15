@@ -126,9 +126,9 @@ internal static partial class TypePass
         };
         if (symbol?["children"] is JsonArray children)
         {
-            foreach (var child in children.OfType<JsonObject>())
+            foreach (var childFields in children.OfType<JsonObject>())
             {
-                if (MemberOf(child) is { } member)
+                if (MemberOf(childFields) is { } member)
                 {
                     type.Members.Add(member);
                 }
@@ -261,9 +261,9 @@ internal static partial class TypePass
                 return s;
             }
             if (s["children"] is JsonArray children && start <= line0 && line0 <= end &&
-                FindSymbol(children, name, line0) is { } inner)
+                FindSymbol(children, name, line0) is { } innerFields)
             {
-                return inner;
+                return innerFields;
             }
         }
         return null;

@@ -1767,7 +1767,7 @@
         Load();
         if (saved.Analyze)
         {
-            Workspace.StartAnalysis(saved.Name);
+            Workspace.TryStartAnalysis(saved.Name);
         }
     }
 
@@ -1775,7 +1775,7 @@
     {
         if (target is not null)
         {
-            Workspace.StartAnalysis(target);
+            Workspace.TryStartAnalysis(target);
         }
     }
 

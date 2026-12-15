@@ -62,10 +62,10 @@ public sealed partial class ClangdSession : IAsyncDisposable
     {
         var client = LspClient.Start(clangdPath, ClangdArguments(compileDbDirectory), compileDbDirectory);
         var session = new ClangdSession(client);
-        var init = InitializeParams(rootDirectory);
+        var initializeParams = InitializeParams(rootDirectory);
         try
         {
-            await client.RequestAsync("initialize", init, cancellationToken,
+            await client.RequestAsync("initialize", initializeParams, cancellationToken,
                                       TimeSpan.FromSeconds(RequestTimeoutSeconds));
             await client.NotifyAsync("initialized", new JsonObject(), cancellationToken);
             return session;
@@ -158,7 +158,7 @@ public sealed partial class ClangdSession : IAsyncDisposable
         var first = result switch
         {
             JsonArray results => results.FirstOrDefault() as JsonObject,
-            JsonObject single => single,
+            JsonObject locationFields => locationFields,
             _ => null,
         };
         // Location(uri, range) 또는 LocationLink(targetUri, targetSelectionRange)

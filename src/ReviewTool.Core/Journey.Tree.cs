@@ -43,7 +43,7 @@ public sealed partial class Journey
     }
 
     // 자식 하나를 더한다. 전체 상한을 넘었으면 "자름" 하나만 남기고 false(형제 탐색을 멈춘다).
-    private bool Add(JourneyNode parent, Func<JourneyNode> make)
+    private bool TryAdd(JourneyNode parent, Func<JourneyNode> make)
     {
         if (_count >= MaxNodes)
         {
@@ -100,7 +100,7 @@ public sealed partial class Journey
             foreach (var (p, pathIds) in AboveOrSelf(s.NodeId, s.Site.Line))
             {
                 var childInfo = new LinkInfo(rp.Key, s, pathIds);
-                if (!Add(station, () => onPathIds.Contains(p.Id)
+                if (!TryAdd(station, () => onPathIds.Contains(p.Id)
                         ? Marker(JourneyKind.Repeat, p, childInfo)
                         : BuildUp(p, childInfo, [.. onPathIds, rp.Id], depth + 1, expandedIds)))
                 {
@@ -123,7 +123,7 @@ public sealed partial class Journey
                 continue;
             }
             var childInfo = new LinkInfo("", null, pathIds);
-            if (!Add(station, () => onPathIds.Contains(p.Id)
+            if (!TryAdd(station, () => onPathIds.Contains(p.Id)
                     ? Marker(JourneyKind.Repeat, p, childInfo)
                     : BuildUp(p, childInfo, [.. onPathIds, rp.Id], depth + 1, expandedIds)))
             {
@@ -192,12 +192,12 @@ public sealed partial class Journey
         var receivers = _keyReceivers.GetValueOrDefault((s.Channel, s.Key)) ?? [];
         if (receivers.Count == 0)
         {
-            return Add(station, () => Marker(JourneyKind.Exit, null, childInfo));
+            return TryAdd(station, () => Marker(JourneyKind.Exit, null, childInfo));
         }
         foreach (var r in receivers)
         {
             var next = new Rp(r.NodeId, r);
-            if (!Add(station, () => onPathIds.Contains(next.Id)
+            if (!TryAdd(station, () => onPathIds.Contains(next.Id)
                     ? Marker(JourneyKind.Repeat, next, childInfo)
                     : BuildDown(next, childInfo, [.. onPathIds, rp.Id], depth + 1, expandedIds)))
             {
