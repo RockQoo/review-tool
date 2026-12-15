@@ -234,6 +234,10 @@ public sealed partial class RoslynDefinitionResolver(TargetConfig config) : IDef
     {
         _projects = null;
         _sourceTypes = null;
+        lock (_treesLock)
+        {
+            _trees.Clear();
+        }
         return ValueTask.CompletedTask;
     }
 }

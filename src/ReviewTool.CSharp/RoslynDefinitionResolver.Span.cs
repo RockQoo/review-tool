@@ -8,14 +8,22 @@ namespace ReviewTool.CSharp;
 // 소스 텍스트만으로 이름 위치의 선언 범위를 찾는다(트레일 노드를 지금 코드에서 다시 찾을 때). 컴파일하지 않는다.
 public sealed partial class RoslynDefinitionResolver
 {
+    // 구문 트리 캐시에 두는 파일 수. 화면은 그릴 때마다 트레일의 모든 노드를 다시 찾으므로 노드가 걸친 파일 수보다 커야 한다
+    // (실측: 443줄 파일 하나 약 0.7MB, 가득 차도 수십 MB 아래). 넘으면 가장 오래 안 쓴 것부터 버린다.
+    private const Int32 MaxCachedTrees = 32;
+
+    // 파일 내용 → 구문 트리(최근 쓴 것이 앞). 노드 다시 찾기는 같은 파일에서 SpanAt 을 수십 번 부르므로 파싱을 한 번만 한다.
+    // 열쇠가 내용 전체라 파일이 바뀌면 새로 파싱한다.
+    private readonly LinkedList<(string Text, SyntaxTree Tree)> _trees = new();
+    private readonly Lock _treesLock = new();
+
     public SourceSpan? SpanAt(IReadOnlyList<string> lines, Int32 nameLine, Int32 nameColumn)
     {
         if (nameLine < 1 || nameLine > lines.Count)
         {
             return null;
         }
-        var tree =
-            CSharpSyntaxTree.ParseText(string.Join('\n', lines), new CSharpParseOptions(LanguageVersion.Preview));
+        var tree = ParsedTree(string.Join('\n', lines));
         var text = tree.GetText();
         var position = text.Lines[nameLine - 1].Start + Math.Min(nameColumn, text.Lines[nameLine - 1].Span.Length);
         var root = tree.GetRoot();
@@ -28,6 +36,32 @@ public sealed partial class RoslynDefinitionResolver
                IsOutsideTypes(root.FindToken(position))
             ? ToSpan(tree, cu, hasBody: true)
             : null;
+    }
+
+    private SyntaxTree ParsedTree(string source)
+    {
+        lock (_treesLock)
+        {
+            for (var entry = _trees.First; entry is not null; entry = entry.Next)
+            {
+                if (string.Equals(entry.Value.Text, source, StringComparison.Ordinal))
+                {
+                    _trees.Remove(entry);
+                    _trees.AddFirst(entry);
+                    return entry.Value.Tree;
+                }
+            }
+        }
+        var tree = CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.Preview));
+        lock (_treesLock)
+        {
+            _trees.AddFirst((source, tree));
+            while (_trees.Count > MaxCachedTrees)
+            {
+                _trees.RemoveLast();
+            }
+        }
+        return tree;
     }
 
     private static bool IsOutsideTypes(SyntaxToken token) =>

@@ -66,6 +66,31 @@ public partial class TrailResolverTests
         }
     }
 
+    // 구문 트리 캐시: 같은 내용은 다시 쓰고, 내용이 바뀌면(위에 줄이 생김) 새로 파싱해 바뀐 범위를 준다.
+    // 캐시 크기보다 많은 파일을 거친 뒤에도 결과가 같다.
+    [Fact]
+    public async Task CSharp_범위_찾기는_내용이_바뀌면_새로_파싱한다Async()
+    {
+        await using var resolver = new RoslynDefinitionResolver(new TargetConfig { Root = "." });
+        string[] beforeLines = ["class A", "{", "    void Run()", "    {", "    }", "}"];
+        Assert.Equal((3, 5, true), Span(resolver.SpanAt(beforeLines, 3, 9)));
+        Assert.Equal((3, 5, true), Span(resolver.SpanAt(beforeLines, 3, 9)));
+
+        string[] afterLines =
+            ["class A", "{", "    int X;", "", "    void Run()", "    {", "        X++;", "    }", "}"];
+        Assert.Equal((5, 8, true), Span(resolver.SpanAt(afterLines, 5, 9)));
+        Assert.Null(resolver.SpanAt(afterLines, 3, 9));
+
+        for (var i = 0; i < 20; i++)
+        {
+            resolver.SpanAt([$"class B{i}", "{", "}"], 1, 6);
+        }
+        Assert.Equal((3, 5, true), Span(resolver.SpanAt(beforeLines, 3, 9)));
+        Assert.Equal((5, 8, true), Span(resolver.SpanAt(afterLines, 5, 9)));
+    }
+
+    private static (Int32, Int32, bool) Span(SourceSpan? span) => (span!.StartLine, span.EndLine, span.HasBody);
+
     // 범위 밖(런타임 어셈블리) → 외부 정의
     private static async Task AssertCSharpExternalAsync(RoslynDefinitionResolver resolver, string file)
     {
