@@ -208,7 +208,7 @@ ol.steps > li { margin-bottom: 6px; }
   <li>폴더에 C++ 소스(<code>.cpp</code>, <code>.h</code>, <code>.vcxproj</code>)가 있으면 C++로, 없고 <code>.csproj</code>가 있으면 C#으로 봅니다.</li>
   <li><b>단위 테스트</b>: gtest의 <code>TEST(Suite, Name)</code>(<code>TEST_F</code>, <code>TEST_P</code>)를 찾으면 "gtest 테스트" 규칙을 켭니다. 테스트 묶음(Suite)이 클래스로 보이고, 테스트가 부르는 라이브러리 함수 흐름을 따라갑니다. C#은 테스트 폴더를 기본으로 빼므로, 테스트를 보려면 <code>exclude</code>에서 빼고 진입점 규칙을 적습니다.</li>
   <li>CMake 프로젝트의 빌드 폴더(<code>build</code>, <code>out</code> 등)에 생긴 <code>.vcxproj</code>와 <code>.cpp</code>는 분석 범위에서 뺍니다. include 경로는 <code>cpp.extraIncludeDirs</code>에 적습니다(테스트를 보려면 gtest 헤더 경로도).</li>
-  <li>설정은 <code>targets\&lt;이름&gt;.json</code>에 저장됩니다. 자동으로 찾은 것이 틀리면 이 파일을 직접 고칩니다. 키 설명은 README의 "대상 추가" 장에 있습니다.</li>
+  <li>설정은 <code>targets\&lt;이름&gt;.json</code>에 저장됩니다. 자동으로 찾은 것이 틀리면 이 파일을 직접 고칩니다. 키 설명은 docs/config.md에 있습니다.</li>
   <li>분석 대상 폴더에는 아무것도 쓰지 않습니다. clangd 색인과 결과는 모두 <code>data\&lt;이름&gt;\</code>에 생깁니다.</li>
 </ul>
 <div class="warn"><code>data\</code>에는 대상 소스 코드가 들어 있습니다. 회사 코드로 만든 결과는 회사 PC 밖으로 가져가지 마세요.</div>
